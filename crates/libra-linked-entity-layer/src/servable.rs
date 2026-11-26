@@ -24,13 +24,13 @@ pub enum JoinRefusal {
     /// so a restriction that judges an entity by its type or scope has nothing to judge them by.
     #[strum(to_string = "a linked-entity path in the q filter")]
     FilterPath,
-    /// An inline join in the simplified representation.
+    /// An inline join in the simplified representation, asked for as `simplified` or `keyValues`.
     ///
-    /// In `keyValues` an inline join replaces the Relationship's value with the linked entity itself
-    /// (clause 4.5.4, examples 9, 10 and 17), so a linked entity cannot be told from a Property
-    /// whose value merely looks like one, and a withheld one cannot be removed without removing the
-    /// Relationship too.
-    #[strum(to_string = "an inline join in the keyValues representation")]
+    /// In the simplified representation an inline join replaces the Relationship's value with the
+    /// linked entity itself (clause 4.5.4, examples 9, 10 and 17), so a linked entity cannot be
+    /// told from a Property whose value merely looks like one, and a withheld one cannot be
+    /// removed without removing the Relationship too.
+    #[strum(to_string = "an inline join in the simplified (keyValues) representation")]
     InlineSimplified,
     /// A join whose answer is in a shape this proxy cannot describe: `temporalValues`,
     /// `aggregatedValues`, or a representation the request did not settle.
@@ -160,6 +160,47 @@ mod tests {
     fn an_inline_join_in_key_values_is_refused() {
         for query in ["join=inline&options=keyValues", "join=inline&format=keyValues"] {
             assert_eq!(mode(query, None), Err(LinkedEntityError::Refused(JoinRefusal::InlineSimplified)), "{query}");
+        }
+    }
+
+    #[test]
+    fn an_inline_join_is_refused_however_the_simplified_representation_is_spelled() {
+        // Clause 6.3.7 names `simplified` and its synonym `keyValues`, in `options` and in `format`.
+        // Every spelling the broker would render simplified is refused as one.
+        for query in [
+            "join=inline&options=simplified",
+            "join=inline&format=simplified",
+            "join=inline&options=simplified,keyValues",
+            "join=inline&options=sysAttrs,simplified",
+            "join=inline&options=keyValues&format=simplified",
+        ] {
+            assert_eq!(mode(query, None), Err(LinkedEntityError::Refused(JoinRefusal::InlineSimplified)), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_flat_join_is_servable_however_the_simplified_representation_is_spelled() {
+        for query in ["join=flat&options=simplified", "join=flat&format=simplified", "join=flat&format=keyValues"] {
+            assert_eq!(mode(query, None), Ok(Some(JoinMode::Flat)), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_join_beside_an_option_the_specification_does_not_define_is_refused() {
+        // The broker may read the token as a representation of its own, so the answer's shape is
+        // not one this rule can vouch for.
+        for query in [
+            "join=inline&options=someExtension",
+            "join=flat&options=keyValues,someExtension",
+            "join=inline&options=Simplified",
+            "join=inline&options=simplified,normalized",
+            "join=inline&format=normalized&options=simplified",
+        ] {
+            assert_eq!(
+                mode(query, None),
+                Err(LinkedEntityError::Refused(JoinRefusal::UndescribableRepresentation)),
+                "{query}"
+            );
         }
     }
 

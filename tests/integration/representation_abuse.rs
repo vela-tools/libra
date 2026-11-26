@@ -13,6 +13,7 @@
 use libra_test_harness::{
     broker::{create, unique_id},
     identity::token,
+    origin::Origin,
     proxy::Proxy,
     proxy_settings::ProxySettings,
     stack::Endpoints,
@@ -141,6 +142,55 @@ fn a_misspelled_option_is_refused_not_ignored() {
         .expect("the proxy should answer");
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST, "a misspelled option token must be refused");
+}
+
+#[test]
+fn an_option_ngsi_ld_does_not_define_is_refused_not_ignored() {
+    let stack = require_stack!();
+    // A stand-in that accepts anything, so the refusal can only be the gateway's: some brokers
+    // refuse such a token themselves, and others read it as they please.
+    let origin = Origin::serving("application/json", "[]");
+    let settings = ProxySettings {
+        unsatisfiable_accept: "refuse",
+        contradictory_options: "refuse",
+        upstream: origin.address(),
+        ..ProxySettings::new(&stack, ALLOW_READ)
+    };
+    let proxy = Proxy::start(&settings);
+
+    // A broker may read a token unknown to Libra as a representation of its own. Ignoring it would
+    // describe a normalized answer the broker might not send.
+    let response = proxy
+        .get("/ngsi-ld/v1/entities?type=Vehicle&options=sysAttrs,someExtension")
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "an option no version defines must be refused");
+    assert!(origin.last_request().is_none(), "a refused request must never reach the broker");
+}
+
+#[test]
+fn simplified_is_the_same_representation_as_key_values() {
+    let stack = require_stack!();
+    let id = seed_vehicle(&stack);
+    let proxy = strict_proxy(&stack);
+
+    // Clause 6.3.7: `simplified`, "or its synonym `keyValues`". Both spellings agree with each other
+    // and with `format`, so none of these is a contradiction, and each answer is simplified.
+    for query in ["options=simplified", "format=simplified", "options=simplified&format=keyValues"] {
+        let response = proxy
+            .get(&format!("/ngsi-ld/v1/entities/{id}?{query}"))
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+
+        assert_eq!(response.status(), StatusCode::OK, "{query}");
+        let entity: serde_json::Value = response.json().expect("the answer should be JSON");
+        assert_eq!(entity["speed"], 42, "{query}: the attribute is rendered as its value alone: {entity}");
+    }
 }
 
 #[test]

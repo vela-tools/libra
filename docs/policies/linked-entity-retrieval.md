@@ -18,14 +18,14 @@ A `{...}` projection term in `attrs`, `pick` or `omit` is served together with a
 
 ## What is served
 
-`join=inline` and `join=flat`, in the normalized and concise representations and in `application/geo+json`, on `/entities`, `/entities/{id}` and `POST /entityOperations/query`, whether `join` is in the query string or the `Query` body.
+`join=inline` and `join=flat`, on `/entities`, `/entities/{id}` and `POST /entityOperations/query`, whether `join` is in the query string or the `Query` body. Both are served in the normalized and concise representations and in `application/geo+json`. `join=flat` is served in the simplified representation too.
 
 ## What is refused
 
 **With `403`:**
 
-- `join=inline` in `keyValues`. A Relationship's value is replaced by the linked entity there, and a withheld one cannot be told from data.
-- A join in `temporalValues` or `aggregatedValues`, or with a representation the request did not settle.
+- `join=inline` in the simplified representation, however it is asked for: `simplified` or its synonym `keyValues`, in `options` or in `format`. A Relationship's value is replaced by the linked entity there, and a withheld one cannot be told from data.
+- A join in `temporalValues` or `aggregatedValues`, or with a representation the request did not settle. A request does not settle it when `options` names two representations, `format` disagrees with `options`, or `options` carries a token NGSI-LD does not define. A broker may read such a token as a representation of its own, so the answer's shape is unknown.
 - A `join` value other than `flat`, `inline` or `@none`.
 - `joinLevel`, or a `{...}` projection term, without a `join`.
 - A `{...}` path in `q` under a type or scope restriction. The linked entities' values decide which entities come back, but they never appear in the answer, so there is no type or scope to judge them by. Under an attribute restriction alone, the path is checked name by name instead.

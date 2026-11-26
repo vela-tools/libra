@@ -40,7 +40,7 @@ pub struct RepresentationStrictness {
     pub unsatisfiable_accept: UnsatisfiableAccept,
 
     /// What to do when `options` names two shapes, `format` disagrees with `options`, a token is
-    /// misspelled, or the query cannot be read at all.
+    /// misspelled or is not one NGSI-LD defines, or the query cannot be read at all.
     pub contradictory_options: ContradictoryOptions,
 }
 

@@ -130,7 +130,7 @@ fn judgeable_representation(parts: &Parts) -> Result<SystemAttributes, TimeError
 
     match (representation.representation(), representation.media_type()) {
         (Representation::Simplified, _) => Err(TimeError::CurrentStateUnjudgeable {
-            reason: "the keyValues representation carries no attribute metadata to date a value by",
+            reason: "the simplified (keyValues) representation carries no attribute metadata to date a value by",
         }),
         (Representation::Normalized | Representation::Concise, MediaType::GeoJson) => Err(TimeError::CurrentStateUnjudgeable {
             reason: "a GeoJSON geometry carries no attribute metadata to date a value by",

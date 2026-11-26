@@ -5,10 +5,10 @@ use derive_more::Display;
 /// How an entity is rendered in a response body, per ETSI GS CIM 009 clause 4.5.
 ///
 /// The names here are the specification's names for the shapes, not for the request tokens that
-/// select them. The specification calls the simplified shape `keyValues` on the wire; it is
-/// spelled [`Representation::Simplified`] in Rust because that is what clause 4.5.4 calls the
-/// representation itself, and because the wire token is already available from
-/// [`Representation::as_token`].
+/// select them. The simplified shape is asked for on the wire as `simplified` or its synonym
+/// `keyValues` (clause 6.3.7); it is spelled [`Representation::Simplified`] in Rust because that is
+/// what clause 4.5.4 calls the representation itself, and the token it is reported by is available
+/// from [`Representation::as_token`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Display)]
 #[display("{}", self.as_token())]
 pub enum Representation {
@@ -21,12 +21,15 @@ pub enum Representation {
     Normalized,
     /// Clause 4.5.5. Normalized with the redundant `type` and `value` keys elided.
     Concise,
-    /// Clause 4.5.4, requested as `keyValues`. Each attribute collapses to its value alone.
+    /// Clause 4.5.4, requested as `simplified` or `keyValues`. Each attribute collapses to its value
+    /// alone.
     Simplified,
 }
 
 impl Representation {
     /// The token that names this representation in `options` and in `format`.
+    ///
+    /// The simplified representation has two, `simplified` and `keyValues`; this is `keyValues`.
     #[must_use]
     pub const fn as_token(self) -> &'static str {
         match self {

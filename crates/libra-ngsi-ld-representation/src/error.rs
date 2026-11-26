@@ -48,6 +48,18 @@ pub enum RepresentationError {
         format: Representation,
     },
 
+    /// The `options` and `format` parameters named different temporal representations.
+    ///
+    /// NGSI-LD clause 6.3.12 gives `format` precedence, but brokers do not all apply it, so the
+    /// request has two readings in the same way as the case above.
+    #[error("the options parameter asks for '{options}' while the format parameter asks for '{format}'")]
+    ContradictoryTemporalFormat {
+        /// What `options` asked for.
+        options: TemporalRepresentation,
+        /// What `format` asked for.
+        format: TemporalRepresentation,
+    },
+
     /// An option differs from a known one only in case.
     ///
     /// The tokens are fixed strings in ETSI GS CIM 009 and brokers compare them exactly, so
@@ -56,6 +68,18 @@ pub enum RepresentationError {
     /// reader of the two would notice until a body rewrite produced nonsense.
     #[error("option '{option}' is not spelled the way NGSI-LD spells it")]
     MisspelledOption {
+        /// The option as it arrived.
+        option: String,
+    },
+
+    /// An option is not one ETSI GS CIM 009 defines.
+    ///
+    /// The broker reads `options` on its own terms, and a token unknown here may be a
+    /// representation to it. Taking the token to select nothing would leave Libra describing a
+    /// normalized response while the broker rendered another, so the representation is left
+    /// undecided instead.
+    #[error("option '{option}' is not one NGSI-LD defines")]
+    UnrecognisedOption {
         /// The option as it arrived.
         option: String,
     },

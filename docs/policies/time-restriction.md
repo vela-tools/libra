@@ -41,7 +41,8 @@ To date instances that carry no `observedAt`, Libra adds `options=sysAttrs` upst
 
 What cannot be dated is refused with `403`:
 
-- `keyValues`, where an attribute is replaced by its value and has no metadata to read a date from.
+- The simplified representation, asked for as `simplified` or `keyValues`, where an attribute is replaced by its value and has no metadata to read a date from.
+- A representation the request did not settle, such as an `options` token NGSI-LD does not define. The broker may render such a request in a shape whose instances cannot be dated.
 - `application/geo+json`, whose `geometry` copies a value without its metadata.
 - A resource other than `/entities`, `/entities/{id}` and a batch query.
 - A `q`, `georel`, `geoQ` or `orderBy` filter, in the query string or a `Query` body. The broker evaluates a filter against current values whatever their age, so which entities come back, and in which order, would disclose values that the answer withholds.

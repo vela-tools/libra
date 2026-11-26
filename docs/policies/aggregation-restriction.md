@@ -17,6 +17,8 @@ All three keys are optional, and each defaults to the permissive side. `unaggreg
 
 The setting also confines the caller to the `aggregatedValues` representation. `aggrMethods` is defined only beside that representation (clause 6.18.3.2). A method list beside another representation would be a rule that never applies.
 
+Under any aggregation restriction, a temporal read whose representation Libra cannot settle is refused with `400`, because whether its answer aggregates is exactly what cannot be told. That covers `options` naming both temporal formats, `format` and `options` naming different ones, and an `options` token NGSI-LD does not define. NGSI-LD gives `format` precedence over `options`, but brokers differ in whether they apply it, so Libra does not pick a reading for them.
+
 ## The minimum period and its grid
 
 `min-period-duration` lays a grid. An aggregated read must satisfy all three of:

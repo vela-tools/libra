@@ -251,9 +251,11 @@ How strictly the shape of a response is read out of a request. Libra resolves ev
 | Key | Default | Means |
 | --- | --- | --- |
 | `unsatisfiable-accept` | `"forward"` | `forward` or `refuse`. `refuse` answers 406 when every media type Libra can produce is unmatched or given `q=0` |
-| `contradictory-options` | `"forward"` | `forward` or `refuse`. `refuse` answers 400 for `options=keyValues,concise`, a `format` disagreeing with `options`, or a misspelled token. A query string that cannot be read at all is refused with 400 under either setting |
+| `contradictory-options` | `"forward"` | `forward` or `refuse`. `refuse` answers 400 for `options=keyValues,concise`, a `format` disagreeing with `options`, a misspelled token, or an `options` token NGSI-LD does not define. A query string that cannot be read at all is refused with 400 under either setting |
 
 Under `forward`, the request carries the reason it could not be resolved, and the layers below decline to act on it rather than guessing.
+
+Libra reads the tokens NGSI-LD defines and nothing else. `simplified` and its synonym `keyValues` are one representation, so naming both is not a contradiction. `noOverwrite`, `update` and `replace` select what a write does and leave the representation as it is. Any other token leaves the representation unresolved, because a broker may read it as a representation Libra has not judged. A temporal format named in both `format` and `options` must be the same in both. NGSI-LD gives `format` precedence there, but brokers differ in whether they apply it.
 
 ## Sections a build adds
 

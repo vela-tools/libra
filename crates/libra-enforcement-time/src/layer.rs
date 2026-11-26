@@ -715,6 +715,11 @@ mod tests {
         for uri in [
             "/ngsi-ld/v1/entities?type=Vehicle&options=keyValues",
             "/ngsi-ld/v1/entities?type=Vehicle&format=keyValues",
+            // Clause 6.3.7's own name for the representation `keyValues` is a synonym of.
+            "/ngsi-ld/v1/entities?type=Vehicle&options=simplified",
+            "/ngsi-ld/v1/entities?type=Vehicle&format=simplified",
+            // A token the broker may read as a representation of its own cannot be dated either.
+            "/ngsi-ld/v1/entities?type=Vehicle&options=someExtension",
             "/ngsi-ld/v1/entities?type=Vehicle&q=speed%3E40",
             "/ngsi-ld/v1/entities?type=Vehicle&georel=near%3BmaxDistance==10&geometry=Point&coordinates=%5B0,0%5D",
             "/ngsi-ld/v1/entities?type=Vehicle&orderBy=speed",

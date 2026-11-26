@@ -5,6 +5,13 @@
 //! carrying two tokens that disagree. This module refuses every disagreement rather than resolving
 //! it, because there is no reading that is right: brokers differ, and the one Libra picked would
 //! be the shape Libra then reasoned about while the broker sent another.
+//!
+//! The same holds for a token this module does not know. `options` is a list the broker reads on
+//! its own terms, and a token Libra cannot place might be one the broker reads as a
+//! representation: a synonym, an extension, a later version's addition. So a token is either one
+//! ETSI GS CIM 009 defines, or the selection is not decided at all. Reading a stranger as "no
+//! representation" would be a claim that the answer is normalized, made about a request that may
+//! have asked for something else.
 
 use crate::{
     accept::MediaType,
@@ -51,19 +58,22 @@ impl RepresentationSelection {
 
     /// Reads the `options` and `format` query parameters.
     ///
-    /// Both are taken already percent-decoded, as `libra-ngsi-ld-query` hands them over. Tokens in
-    /// `options` that this crate does not own (`noOverwrite`, `update`, `replace` and the rest,
-    /// which select an *operation* rather than a representation) are passed over rather than
-    /// refused, so a batch upsert is not broken by a parameter it is entitled to send.
+    /// Both are taken already percent-decoded, as `libra-ngsi-ld-query` hands them over. The
+    /// `options` tokens the specification defines for a write (`noOverwrite`, `update` and
+    /// `replace`, which select what a write does rather than what an answer looks like) are passed
+    /// over, so a batch upsert is not broken by a parameter it is entitled to send. Any other token
+    /// must be one the specification defines for a representation.
     ///
     /// # Errors
     ///
     /// Returns [`RepresentationError::ContradictoryOptions`] when `options` names two different
     /// representations, [`RepresentationError::ContradictoryFormat`] when `options` and `format`
     /// disagree, [`RepresentationError::ContradictoryTemporalOptions`] when `options` names both
-    /// temporal formats, [`RepresentationError::MisspelledOption`] when a token differs from a
-    /// known one only in case, and [`RepresentationError::UnknownFormat`] when `format` is not a
-    /// representation at all.
+    /// temporal formats, [`RepresentationError::ContradictoryTemporalFormat`] when `options` and
+    /// `format` name different temporal formats, [`RepresentationError::MisspelledOption`] when a
+    /// token differs from a known one only in case, [`RepresentationError::UnrecognisedOption`]
+    /// when a token is not one the specification defines, and
+    /// [`RepresentationError::UnknownFormat`] when `format` is not a representation at all.
     pub fn parse(options: Option<&str>, format: Option<&str>) -> Result<Self, RepresentationError> {
         let mut from_options: Option<Representation> = None;
         let mut temporal_from_options: Option<TemporalRepresentation> = None;
@@ -76,15 +86,16 @@ impl RepresentationSelection {
             }
 
             match classify(token)? {
-                // `options=keyValues,concise` is the case this refusal exists for.
-                Some(OptionToken::Shape(shape)) => match from_options {
+                // `options=keyValues,concise` is the case this refusal exists for. `keyValues` and
+                // `simplified` together are one representation named twice, not a disagreement.
+                OptionToken::Shape(shape) => match from_options {
                     Some(already) if already != shape => {
                         return Err(RepresentationError::ContradictoryOptions { first: already, second: shape });
                     }
                     Some(_) | None => from_options = Some(shape),
                 },
                 // Clause 6.3.12: "Only one of the two keywords can be present".
-                Some(OptionToken::Temporal(temporal)) => match temporal_from_options {
+                OptionToken::Temporal(temporal) => match temporal_from_options {
                     Some(already) if already != temporal => {
                         return Err(RepresentationError::ContradictoryTemporalOptions {
                             first: already,
@@ -93,18 +104,22 @@ impl RepresentationSelection {
                     }
                     Some(_) | None => temporal_from_options = Some(temporal),
                 },
-                Some(OptionToken::SysAttrs) => system_attributes = SystemAttributes::Included,
-                None => {}
+                OptionToken::SysAttrs => system_attributes = SystemAttributes::Included,
+                OptionToken::WriteMode => {}
             }
         }
 
+        // `format` takes exactly one value, and only a representation (clauses 6.3.7 and 6.3.12):
+        // `format=sysAttrs` is no more a format than `format=pretty` is.
         let format = format.map(str::trim).filter(|value| !value.is_empty());
         let (from_format, temporal_from_format) = match format {
             None => (None, None),
-            Some(value) => match (shape_from_token(value), temporal_from_token(value)) {
-                (Some(shape), _) => (Some(shape), None),
-                (None, Some(temporal)) => (None, Some(temporal)),
-                (None, None) => return Err(RepresentationError::UnknownFormat { format: value.to_owned() }),
+            Some(value) => match defined_token(value) {
+                Some(OptionToken::Shape(shape)) => (Some(shape), None),
+                Some(OptionToken::Temporal(temporal)) => (None, Some(temporal)),
+                Some(OptionToken::SysAttrs | OptionToken::WriteMode) | None => {
+                    return Err(RepresentationError::UnknownFormat { format: value.to_owned() });
+                }
             },
         };
 
@@ -123,12 +138,30 @@ impl RepresentationSelection {
             (None, None) => Representation::default(),
         };
 
+        // Clause 6.3.12 says the value of `format` "shall take precedence" over `options`. Brokers
+        // do not all apply that: `format=temporalValues&options=aggregatedValues` is answered with
+        // instants by one and with aggregates by another. A precedence Libra applied would be a
+        // reading the broker behind it might not share, so a disagreement is refused instead, as
+        // it is for the entity shape.
+        let temporal = match (temporal_from_options, temporal_from_format) {
+            (Some(from_options), Some(from_format)) => {
+                if from_options != from_format {
+                    return Err(RepresentationError::ContradictoryTemporalFormat {
+                        options: from_options,
+                        format: from_format,
+                    });
+                }
+
+                from_options
+            }
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => TemporalRepresentation::default(),
+        };
+
         Ok(Self {
             representation,
             system_attributes,
-            // Clause 6.3.12: "If both format and options are present, the value of the format
-            // parameter shall take precedence."
-            temporal: temporal_from_format.or(temporal_from_options).unwrap_or_default(),
+            temporal,
         })
     }
 }
@@ -201,69 +234,71 @@ impl ResponseRepresentation {
     }
 }
 
-/// What one `options` token means to this crate.
+/// What one `options` or `format` token means to this crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionToken {
+    /// An entity representation (clause 6.3.7).
     Shape(Representation),
+    /// A temporal representation (clause 6.3.12).
     Temporal(TemporalRepresentation),
+    /// `sysAttrs` (clause 6.3.11).
     SysAttrs,
+    /// A token that selects what a write does, and never what an answer looks like.
+    WriteMode,
 }
 
-/// The representation a token names, if it names one.
-fn shape_from_token(token: &str) -> Option<Representation> {
-    match token {
-        "keyValues" => Some(Representation::Simplified),
-        "concise" => Some(Representation::Concise),
-        "normalized" => Some(Representation::Normalized),
-        _ => None,
-    }
-}
+/// Every `options` token ETSI GS CIM 009 v1.9.1 defines, and what each one selects.
+///
+/// The list is closed on purpose. A token missing from it is not taken to select nothing: it makes
+/// the selection undecidable (see [`classify`]), so adding a representation the specification
+/// defines is a matter of adding it here, and forgetting to cannot hand the broker a shape Libra
+/// did not judge.
+const DEFINED_TOKENS: [(&str, OptionToken); 10] = [
+    // Clause 6.3.7: `simplified`, "or its synonym `keyValues`", in `format` and `options` alike.
+    ("normalized", OptionToken::Shape(Representation::Normalized)),
+    ("concise", OptionToken::Shape(Representation::Concise)),
+    ("simplified", OptionToken::Shape(Representation::Simplified)),
+    ("keyValues", OptionToken::Shape(Representation::Simplified)),
+    // Clause 6.3.12.
+    ("temporalValues", OptionToken::Temporal(TemporalRepresentation::Simplified)),
+    ("aggregatedValues", OptionToken::Temporal(TemporalRepresentation::Aggregated)),
+    // Clause 6.3.11.
+    (SystemAttributes::TOKEN, OptionToken::SysAttrs),
+    // Clauses 6.6.3.1 and 6.16.3.1 (`noOverwrite`) and 6.15.3.1 (`update`, `replace`).
+    ("noOverwrite", OptionToken::WriteMode),
+    ("update", OptionToken::WriteMode),
+    ("replace", OptionToken::WriteMode),
+];
 
-/// The temporal representation a token names, if it names one (clause 6.3.12).
-fn temporal_from_token(token: &str) -> Option<TemporalRepresentation> {
-    match token {
-        "temporalValues" => Some(TemporalRepresentation::Simplified),
-        "aggregatedValues" => Some(TemporalRepresentation::Aggregated),
-        _ => None,
-    }
+/// What a token means, if the specification defines it exactly as written.
+fn defined_token(token: &str) -> Option<OptionToken> {
+    DEFINED_TOKENS.iter().find_map(|&(defined, meaning)| (defined == token).then_some(meaning))
 }
 
 /// Classifies one `options` token.
 ///
-/// A token that matches a known one only when case is ignored is refused rather than passed over.
-/// Brokers compare these tokens exactly, so `keyvalues` selects nothing at the broker; passing it
-/// over here would leave Libra and the broker agreeing, but a later correction of the spelling
-/// would silently change the response shape. Refusing tells the caller which of the two they meant.
-fn classify(token: &str) -> Result<Option<OptionToken>, RepresentationError> {
-    if let Some(shape) = shape_from_token(token) {
-        return Ok(Some(OptionToken::Shape(shape)));
+/// A token that matches a defined one only when case is ignored is refused rather than passed
+/// over. Brokers compare these tokens exactly, so `keyvalues` selects nothing at the broker;
+/// passing it over here would leave Libra and the broker agreeing, but a later correction of the
+/// spelling would silently change the response shape. Refusing tells the caller which of the two
+/// they meant.
+///
+/// Any other token the specification does not define is refused too. Clause 6.3.20 has a broker
+/// answer such a token with an error, but nothing obliges one to, and a broker that accepts it may
+/// read it as a representation. Passing it over would have Libra judge the request as normalized
+/// while the broker renders whatever the token means to it, so the selection is left undecided and
+/// everything that depends on it declines to act.
+fn classify(token: &str) -> Result<OptionToken, RepresentationError> {
+    if let Some(meaning) = defined_token(token) {
+        return Ok(meaning);
     }
 
-    if let Some(temporal) = temporal_from_token(token) {
-        return Ok(Some(OptionToken::Temporal(temporal)));
-    }
-
-    if token == SystemAttributes::TOKEN {
-        return Ok(Some(OptionToken::SysAttrs));
-    }
-
-    if KNOWN_TOKENS.iter().any(|known| known.eq_ignore_ascii_case(token)) {
+    if DEFINED_TOKENS.iter().any(|(defined, _)| defined.eq_ignore_ascii_case(token)) {
         return Err(RepresentationError::MisspelledOption { option: token.to_owned() });
     }
 
-    // An option belonging to another part of the API: `noOverwrite`, `update`, `replace`, and
-    // whatever a later version adds. Not this crate's business.
-    Ok(None)
+    Err(RepresentationError::UnrecognisedOption { option: token.to_owned() })
 }
-
-/// Every token this crate owns, used only to tell a misspelling from a stranger.
-const KNOWN_TOKENS: &[&str] = &[
-    "keyValues",
-    "concise",
-    "normalized",
-    "temporalValues",
-    "aggregatedValues",
-    SystemAttributes::TOKEN,
-];
 
 #[cfg(test)]
 mod tests {
@@ -338,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_temporal_format_is_read_from_options_or_from_format() {
-        // Clause 6.3.12 names both, and `format` takes precedence over `options`.
+        // Clause 6.3.12 names both.
         assert_eq!(parse("temporalValues").temporal(), TemporalRepresentation::Simplified);
         assert_eq!(parse("aggregatedValues,sysAttrs").temporal(), TemporalRepresentation::Aggregated);
         assert_eq!(parse("sysAttrs").temporal(), TemporalRepresentation::Instances);
@@ -347,8 +382,28 @@ mod tests {
             Ok(TemporalRepresentation::Simplified)
         );
         assert_eq!(
-            RepresentationSelection::parse(Some("temporalValues"), Some("aggregatedValues")).map(RepresentationSelection::temporal),
+            RepresentationSelection::parse(Some("aggregatedValues"), Some("aggregatedValues")).map(RepresentationSelection::temporal),
             Ok(TemporalRepresentation::Aggregated)
+        );
+    }
+
+    #[test]
+    fn a_temporal_format_disagreeing_with_options_is_refused_rather_than_resolved() {
+        // Clause 6.3.12 gives `format` precedence, but brokers do not all apply it: the same request
+        // is answered with instants by one broker and with aggregates by another.
+        assert_eq!(
+            RepresentationSelection::parse(Some("aggregatedValues"), Some("temporalValues")),
+            Err(RepresentationError::ContradictoryTemporalFormat {
+                options: TemporalRepresentation::Aggregated,
+                format: TemporalRepresentation::Simplified,
+            })
+        );
+        assert_eq!(
+            RepresentationSelection::parse(Some("temporalValues"), Some("aggregatedValues")),
+            Err(RepresentationError::ContradictoryTemporalFormat {
+                options: TemporalRepresentation::Simplified,
+                format: TemporalRepresentation::Aggregated,
+            })
         );
     }
 
@@ -379,6 +434,86 @@ mod tests {
 
         assert_eq!(selection.representation(), Representation::Normalized);
         assert!(selection.system_attributes().is_included());
+        assert_eq!(parse("replace"), RepresentationSelection::default());
+    }
+
+    #[test]
+    fn simplified_and_its_synonym_key_values_select_the_simplified_representation() {
+        // Clause 6.3.7: "simplified" (or its synonym "keyValues"), in `options` and in `format`.
+        // Every spelling the broker renders as simplified is the representation Libra judges.
+        for options in ["simplified", "keyValues", "simplified,keyValues", "keyValues,simplified", "simplified,sysAttrs"] {
+            assert_eq!(parse(options).representation(), Representation::Simplified, "options={options}");
+        }
+        for format in ["simplified", "keyValues"] {
+            assert_eq!(
+                RepresentationSelection::parse(None, Some(format)).map(RepresentationSelection::representation),
+                Ok(Representation::Simplified),
+                "format={format}"
+            );
+        }
+        assert_eq!(
+            RepresentationSelection::parse(Some("keyValues"), Some("simplified")).map(RepresentationSelection::representation),
+            Ok(Representation::Simplified),
+            "the two spellings agree with each other"
+        );
+    }
+
+    #[test]
+    fn simplified_disagreeing_with_another_representation_is_refused() {
+        assert_eq!(
+            RepresentationSelection::parse(Some("simplified,normalized"), None),
+            Err(RepresentationError::ContradictoryOptions {
+                first: Representation::Simplified,
+                second: Representation::Normalized,
+            })
+        );
+        assert_eq!(
+            RepresentationSelection::parse(Some("normalized"), Some("simplified")),
+            Err(RepresentationError::ContradictoryFormat {
+                options: Representation::Normalized,
+                format: Representation::Simplified,
+            })
+        );
+        assert_eq!(
+            RepresentationSelection::parse(Some("simplified"), Some("concise")),
+            Err(RepresentationError::ContradictoryFormat {
+                options: Representation::Simplified,
+                format: Representation::Concise,
+            })
+        );
+    }
+
+    #[test]
+    fn an_option_the_specification_does_not_define_leaves_the_representation_undecided() {
+        // A broker may read a token unknown here as a representation of its own. Taking it to
+        // select nothing would judge a normalized answer the broker may not send.
+        for (options, stranger) in [
+            ("someExtension", "someExtension"),
+            ("keyValue", "keyValue"),
+            ("simplified,someExtension", "someExtension"),
+            ("someExtension,normalized", "someExtension"),
+            ("sysAttrs,count", "count"),
+        ] {
+            assert_eq!(
+                RepresentationSelection::parse(Some(options), None),
+                Err(RepresentationError::UnrecognisedOption { option: stranger.to_owned() }),
+                "options={options}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_defined_token_is_read_as_itself_and_only_in_its_own_spelling() {
+        for (token, meaning) in DEFINED_TOKENS {
+            assert_eq!(classify(token), Ok(meaning), "{token}");
+            assert_eq!(
+                classify(&token.to_ascii_uppercase()),
+                Err(RepresentationError::MisspelledOption {
+                    option: token.to_ascii_uppercase()
+                }),
+                "{token}"
+            );
+        }
     }
 
     #[test]
@@ -392,6 +527,10 @@ mod tests {
         );
         assert!(matches!(
             RepresentationSelection::parse(Some("SysAttrs"), None),
+            Err(RepresentationError::MisspelledOption { .. })
+        ));
+        assert!(matches!(
+            RepresentationSelection::parse(Some("Simplified"), None),
             Err(RepresentationError::MisspelledOption { .. })
         ));
     }
@@ -441,6 +580,18 @@ mod tests {
             RepresentationSelection::parse(None, Some("KeyValues")),
             Err(RepresentationError::UnknownFormat { .. })
         ));
+        assert!(matches!(
+            RepresentationSelection::parse(None, Some("Simplified")),
+            Err(RepresentationError::UnknownFormat { .. })
+        ));
+        // `format` takes one representation and nothing else `options` may carry.
+        for format in ["sysAttrs", "noOverwrite", "keyValues,sysAttrs"] {
+            assert_eq!(
+                RepresentationSelection::parse(None, Some(format)),
+                Err(RepresentationError::UnknownFormat { format: format.to_owned() }),
+                "format={format}"
+            );
+        }
     }
 
     #[test]

@@ -884,6 +884,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_temporal_read_the_broker_could_answer_in_another_representation_is_refused() {
+        // `format` and `options` naming different temporal formats are answered differently by
+        // different brokers, and a token the specification does not define may be a format to the
+        // broker. Either way the representation Libra would judge is not the one it can vouch for.
+        for query in [
+            "format=aggregatedValues&options=temporalValues",
+            "format=temporalValues&options=aggregatedValues",
+            "options=aggregatedValues,someExtension",
+        ] {
+            let seen = Seen::default();
+            let response = get(
+                &format!("/ngsi-ld/v1/temporal/entities?type=Vehicle&{query}&aggrMethods=avg&aggrPeriodDuration=PT1H"),
+                Some(HOURLY_AVG),
+                &seen,
+            )
+            .await;
+
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+            assert_eq!(seen.uri(), None, "{query}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_request_without_a_parsed_body_is_refused() {
         // A wiring error: the context layer above reads every body. A batch query's aggregation is
         // in its body, and forwarding it unread is forwarding it unchecked.

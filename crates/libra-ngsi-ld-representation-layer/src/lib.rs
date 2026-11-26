@@ -179,7 +179,8 @@ fn readable_accept(value: &HeaderValue) -> Result<&str, RepresentationError> {
 ///
 /// Two keys and two classes. An `Accept` naming nothing producible is a content negotiation
 /// failure and is reported as one; everything else is the caller having written a query that names
-/// two different answers, which is a malformed request.
+/// two different answers, or one Libra cannot tell from a different answer, which is a malformed
+/// request.
 fn refusal(error: &RepresentationError, strictness: RepresentationStrictness) -> Option<Problem> {
     match error {
         RepresentationError::NotAcceptable { .. } => match strictness.unsatisfiable_accept {
@@ -189,7 +190,9 @@ fn refusal(error: &RepresentationError, strictness: RepresentationStrictness) ->
         RepresentationError::ContradictoryOptions { .. }
         | RepresentationError::ContradictoryTemporalOptions { .. }
         | RepresentationError::ContradictoryFormat { .. }
+        | RepresentationError::ContradictoryTemporalFormat { .. }
         | RepresentationError::MisspelledOption { .. }
+        | RepresentationError::UnrecognisedOption { .. }
         | RepresentationError::UnknownFormat { .. } => match strictness.contradictory_options {
             ContradictoryOptions::Refuse => Some(Problem::BadRequest(error.to_string())),
             ContradictoryOptions::Forward => None,
@@ -324,6 +327,61 @@ mod tests {
         let resolved = resolved(&downstream);
         assert_eq!(resolved.representation(), Representation::Simplified);
         assert_eq!(resolved.system_attributes(), SystemAttributes::Included);
+    }
+
+    #[tokio::test]
+    async fn simplified_reaches_the_extension_from_options_and_from_format() {
+        // Clause 6.3.7: `simplified` is the name, `keyValues` its synonym. The layers below judge the
+        // representation the broker renders, whichever spelling asked for it.
+        for query in ["options=simplified", "format=simplified", "options=simplified,sysAttrs&format=keyValues"] {
+            let (_, downstream) = run(refusing(), &format!("/ngsi-ld/v1/entities?type=Vehicle&{query}"), None).await;
+
+            assert_eq!(downstream.calls(), 1, "{query}");
+            assert_eq!(resolved(&downstream).representation(), Representation::Simplified, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_option_the_specification_does_not_define_is_forwarded_unresolved_by_default() {
+        let (response, downstream) = run(RepresentationStrictness::default(), "/ngsi-ld/v1/entities?options=someExtension", None).await;
+
+        assert_eq!(downstream.calls(), 1, "the broker must still be asked");
+        assert_eq!(response.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(
+            unresolvable(&downstream),
+            RepresentationError::UnrecognisedOption {
+                option: "someExtension".to_owned()
+            },
+            "a token Libra cannot place must not read as the default representation"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_option_the_specification_does_not_define_is_refused_when_configured_to_refuse() {
+        let (response, downstream) = run(refusing(), "/ngsi-ld/v1/entities?options=keyValues,someExtension", None).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(downstream.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_write_mode_option_resolves_even_when_configured_to_refuse() {
+        // `noOverwrite`, `update` and `replace` select what a write does. Refusing them would break
+        // writes that have nothing to do with representations.
+        for options in ["noOverwrite", "update", "replace"] {
+            let (response, downstream) = run(refusing(), &format!("/ngsi-ld/v1/entityOperations/upsert?options={options}"), None).await;
+
+            assert_eq!(response.status(), StatusCode::IM_A_TEAPOT, "{options}");
+            assert_eq!(resolved(&downstream).representation(), Representation::Normalized, "{options}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_temporal_format_disagreeing_with_options_is_the_same_class_of_refusal() {
+        let (response, downstream) = run(refusing(), "/ngsi-ld/v1/temporal/entities?format=temporalValues&options=aggregatedValues", None).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(downstream.calls(), 0);
     }
 
     #[tokio::test]

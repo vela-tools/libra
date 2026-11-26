@@ -237,6 +237,71 @@ fn an_attribute_restricted_join_hides_the_attribute_on_linked_entities_too() {
     assert_eq!(parking.get("location"), None, "{parking}");
 }
 
+/// Every spelling of the simplified representation is judged as that representation: clause 6.3.7
+/// names `simplified` "or its synonym `keyValues`", in `options` and in `format` alike. The broker's
+/// own answer is read first, to show it inlines the Building the type restriction withholds, so the
+/// refusal is what keeps the Building from the caller.
+#[test]
+fn an_inline_join_is_refused_in_every_spelling_of_the_simplified_representation() {
+    let stack = require_stack!();
+    let fleet = Fleet::seed(&stack, "join-simplified");
+    let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
+
+    for query in ["options=keyValues", "options=simplified", "format=keyValues", "format=simplified"] {
+        let path = format!("/ngsi-ld/v1/entities?type=Vehicle&join=inline&joinLevel=1&{query}");
+
+        let (direct_status, _, direct) = direct_get_raw(&stack, Some(&fleet.tenant), &path, &[]);
+        let direct: Value = serde_json::from_slice(&direct).expect("the broker's answer should be JSON");
+        assert_eq!(direct_status, StatusCode::OK, "{query}: {direct}");
+        assert_eq!(
+            fleet.vehicle_in(&direct)["storedIn"]["type"],
+            "Building",
+            "{query}: the broker inlines the linked Building in place of the Relationship: {direct}"
+        );
+
+        let (status, answer) = fleet.read(&proxy, &path);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{query}: {answer}");
+        assert!(
+            !answer.to_string().contains(&fleet.building),
+            "{query}: the linked Building reached the caller: {answer}"
+        );
+    }
+
+    // Brokers disagree about which of two disagreeing parameters wins, and some render this one
+    // simplified, so it is refused rather than judged as either.
+    let (status, answer) = fleet.read(
+        &proxy,
+        "/ngsi-ld/v1/entities?type=Vehicle&join=inline&joinLevel=1&format=normalized&options=simplified",
+    );
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(
+        !answer.to_string().contains(&fleet.building),
+        "the linked Building reached the caller: {answer}"
+    );
+}
+
+/// A flat join keeps every linked entity an entity of its own, so it is judged in the simplified
+/// representation however that is spelled.
+#[test]
+fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
+    let stack = require_stack!();
+    let fleet = Fleet::seed(&stack, "join-simplified-flat");
+    let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
+
+    for query in ["options=simplified", "format=simplified"] {
+        let (status, flat) = fleet.read(&proxy, &format!("/ngsi-ld/v1/entities?type=Vehicle&join=flat&joinLevel=1&{query}"));
+
+        assert_eq!(status, StatusCode::OK, "{query}: {flat}");
+        assert!(entity(&flat, &fleet.building).is_none(), "{query}: the linked Building is withheld: {flat}");
+        assert!(entity(&flat, &fleet.madrid).is_some(), "{query}: a linked car park is shown: {flat}");
+        assert_eq!(
+            entity(&flat, &fleet.vehicle).map(|vehicle| &vehicle["speed"]),
+            Some(&json!(42)),
+            "{query}: the answer is simplified: {flat}"
+        );
+    }
+}
+
 #[test]
 fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
     let stack = require_stack!();
@@ -313,6 +378,11 @@ fn a_join_no_answer_can_be_judged_against_is_refused_for_a_restricted_caller() {
 
         for query in [
             "type=Vehicle&join=inline&joinLevel=1&options=keyValues",
+            "type=Vehicle&join=inline&joinLevel=1&options=simplified",
+            "type=Vehicle&join=inline&joinLevel=1&format=simplified",
+            "type=Vehicle&join=inline&joinLevel=1&format=normalized&options=simplified",
+            // The broker may read a token unknown to Libra as a representation of its own.
+            "type=Vehicle&join=inline&joinLevel=1&options=someExtension",
             "type=Vehicle&join=deep",
             "type=Vehicle&joinLevel=2",
             "type=Vehicle&pick=id,type,scope,parkedIn%7Btype,scope,name%7D",
