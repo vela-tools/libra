@@ -18,6 +18,8 @@ In a batch body, a selector narrowed to nothing is dropped and the others are ke
 
 A read by identifier names no type, so it is judged by the entity the broker holds. Libra fetches the entity with a pre-flight request. An entity of a forbidden type gets the same `404` as an absent identifier, so a restricted caller cannot discover which identifiers exist or what they are.
 
+The pre-flight carries the request's tenant and none of its `@context`, whether the request sent that context inline or in a `Link` header. The broker therefore answers under the core context alone, and Libra reads the stored type under that same context. The context a request carries decides what the request's own names mean. It never changes which type a stored entity is taken to have. A type outside the default vocabulary comes back as its full IRI, which reads the same under every context, so an allowed entity stays allowed whichever context the caller uses. A registration that an update or a delete addresses is fetched and read the same way.
+
 `GET /types/{type}` naming a forbidden type is refused.
 
 ## Writes

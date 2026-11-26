@@ -7,12 +7,13 @@
 use libra_test_harness::{
     broker::{create, unique_id},
     identity::token,
+    origin::address,
     proxy::Proxy,
     proxy_settings::ProxySettings,
     stack::Endpoints,
 };
-use reqwest::StatusCode;
-use serde_json::json;
+use reqwest::{Method, StatusCode, blocking::Client};
+use serde_json::{Value, json};
 
 /// The tenant these entities live in.
 const TENANT: &str = "fleet";
@@ -140,6 +141,95 @@ fn an_entity_of_another_type_is_answered_exactly_as_one_that_does_not_exist() {
     assert_eq!(hidden_status, absent_status);
     // The bodies differ only in the identifier the caller sent.
     assert_eq!(hidden_body.replace(&hidden, "ID"), absent_body.replace(&absent, "ID"));
+}
+
+/// Allows the writer reads and writes of one type and nothing else.
+const VEHICLE_READS_AND_WRITES: &str = r#"
+[[policy]]
+id = "vehicles-read-write"
+priority = 100
+
+[policy.condition]
+users = ["writer"]
+tenants = ["fleet"]
+operations = ["read", "write"]
+
+[policy.access]
+effect = "allow"
+
+[policy.access.entity-type]
+allowed = ["Vehicle"]
+"#;
+
+/// A caller's context giving the name `Building` the IRI the restriction allows.
+const RENAMING_CONTEXT: &str = r#"{"Building": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle"}"#;
+
+/// Where a caller links the same context from. Libra reads it from disk; the broker never needs it.
+const RENAMING_CONTEXT_URL: &str = "https://contexts.example.test/renaming.jsonld";
+
+/// The value of the `name` the broker holds for `id`, read from the broker itself.
+fn stored_name(stack: &Endpoints, id: &str) -> Option<Value> {
+    let entity: Value = Client::new()
+        .get(stack.broker_endpoint(&format!("/ngsi-ld/v1/entities/{id}")))
+        .header("NGSILD-Tenant", TENANT)
+        .header("Accept", "application/json")
+        .send()
+        .expect("the broker should answer")
+        .json()
+        .expect("the broker should answer with JSON");
+
+    entity.get("name")?.get("value").cloned()
+}
+
+#[test]
+fn a_write_whose_context_is_in_the_body_is_judged_by_the_type_the_broker_stores() {
+    let stack = require_stack!();
+    let id = seed(&stack, "Building");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, VEHICLE_READS_AND_WRITES));
+
+    // The body's context decides what the body's own names mean. The stored entity is judged by
+    // the type the broker answers the pre-flight with, under the context it answered in.
+    let response = proxy
+        .request(Method::PATCH, &format!("/ngsi-ld/v1/entities/{id}/attrs"))
+        .header("NGSILD-Tenant", TENANT)
+        .header("Content-Type", "application/ld+json")
+        .bearer_auth(token("writer"))
+        .body(format!(
+            r#"{{"@context":{RENAMING_CONTEXT},"name":{{"type":"Property","value":"overwritten"}}}}"#
+        ))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "{}", response.text().unwrap_or_default());
+    assert_eq!(stored_name(&stack, &id), Some(json!("seeded")), "the stored entity must be unchanged");
+}
+
+#[test]
+fn a_read_whose_context_link_is_not_the_first_link_header_is_judged_by_the_type_the_broker_stores() {
+    let stack = require_stack!();
+    let id = seed(&stack, "Building");
+    let settings = ProxySettings {
+        preloaded_contexts: vec![(address(RENAMING_CONTEXT_URL), format!(r#"{{"@context":{RENAMING_CONTEXT}}}"#))],
+        ..ProxySettings::new(&stack, VEHICLE_READS_AND_WRITES)
+    };
+    let proxy = Proxy::start(&settings);
+
+    let response = proxy
+        .get(&format!("/ngsi-ld/v1/entities/{id}"))
+        .header("NGSILD-Tenant", TENANT)
+        .header("Link", "<https://contexts.example.test/terms>; rel=\"describedby\"")
+        .header(
+            "Link",
+            format!("<{RENAMING_CONTEXT_URL}>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\""),
+        )
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+    let status = response.status();
+    let body = response.text().unwrap_or_default();
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.contains("seeded"), "the stored entity was served: {body}");
 }
 
 #[test]

@@ -1786,6 +1786,7 @@ dependencies = [
  "jstrict",
  "libra-fetched-body",
  "libra-json-body",
+ "libra-jsonld-term-expansion",
  "libra-ngsi-ld-operation",
  "libra-ngsi-ld-representation",
  "libra-tenant",

@@ -13,8 +13,9 @@
 //! A context source registration names the types a source provides. Its answer is filtered, and a
 //! write is checked against what it registers; see [`crate::registration`].
 //!
-//! Every name in the request is expanded against the request's own context before it is compared;
-//! nothing here compares two strings. The policy's side was expanded when the policy loaded.
+//! Every name in the request is expanded against the request's own context before it is compared,
+//! and every name a pre-flight answers with against the context the broker compacted that answer
+//! with; nothing here compares two strings. The policy's side was expanded when the policy loaded.
 //!
 //! A request whose decision carries no type restriction passes through untouched. That is safe only
 //! because of where this layer sits: below `libra-policy-layer`, which has already refused anything
@@ -299,6 +300,7 @@ where
 mod tests {
     mod answers;
     mod refusals;
+    mod stored_context;
     mod stored_entities;
 
     use super::*;
@@ -308,6 +310,7 @@ mod tests {
     use jstrict::{Print, Value, json};
     use libra_config::representation::RepresentationStrictness;
     use libra_json_body::{request_body::RequestBody, strict};
+    use libra_jsonld_context::core_context;
     use libra_jsonld_term_expansion::name::Term;
     use libra_linked_entity_layer::layer::LinkedEntityLayer;
     use libra_ngsi_ld_operation_layer::layer::{OperationLayer, classify};
@@ -338,6 +341,17 @@ mod tests {
 
     fn context() -> Arc<ResolvedContext> {
         Arc::new(ResolvedContext::from_json(CONTEXT).expect("the test context should process"))
+    }
+
+    /// The pre-flight client, reading its answers under the core context alone, as the server's does.
+    ///
+    /// A stand-in broker answering a pre-flight therefore spells a stored type the way a broker
+    /// asked with no context does: a type in the default vocabulary by its short name, any other by
+    /// its full IRI.
+    fn preflight(broker_url: &str) -> Arc<Preflight> {
+        let core = Arc::new(core_context::process().expect("the embedded core context should process"));
+
+        Arc::new(Preflight::new(Url::parse(broker_url).expect("a URL"), 64 * 1024, core).expect("the client should build"))
     }
 
     fn restriction(allowed: &[&str], type_on_write: MemberOnWrite) -> CompiledTypeRestriction {
@@ -499,10 +513,7 @@ mod tests {
 
     /// The layer under the four that resolve, above authorization, what it reads.
     async fn run_with(broker_url: &str, request: Request, inner: BoxCloneService<Request, Response, Infallible>) -> Response {
-        let types = TypeEnforcementLayer::new(
-            Arc::new(Preflight::new(Url::parse(broker_url).expect("a URL"), 64 * 1024).expect("the client should build")),
-            64 * 1024,
-        );
+        let types = TypeEnforcementLayer::new(preflight(broker_url), 64 * 1024);
         let mut service = OperationLayer::new().layer(
             QueryLayer::new().layer(LinkedEntityLayer::new().layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(types.layer(inner)))),
         );
@@ -612,7 +623,7 @@ mod tests {
     async fn a_merge_patch_is_pre_flighted_rather_than_refused_for_carrying_no_type() {
         // `PATCH /entities/{id}` carries the members to merge and no type, so it is not held to
         // `type-on-write` as a payload with the type left out; doing so would refuse every merge.
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
         let seen = Seen::default();
 
         let response = run(
@@ -637,7 +648,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_attribute_value_is_not_judged_as_an_entity_of_type_property() {
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
 
         for method in [Method::PATCH, Method::PUT] {
             let seen = Seen::default();
@@ -681,7 +692,7 @@ mod tests {
     async fn a_join_on_an_entity_write_is_not_judged_as_a_linked_answer() {
         // A write answers with no entities and notifies nobody, so `join` there asks for nothing a
         // type could be judged in; refusing it as an unservable join would refuse a valid write.
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
         let seen = Seen::default();
 
         let response = run(
@@ -702,7 +713,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_replace_that_would_change_the_type_to_one_outside_the_restriction_is_refused() {
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
 
         let response = run(
             &server.uri(),
@@ -744,7 +755,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_batch_delete_of_allowed_types_is_forwarded() {
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
         let seen = Seen::default();
 
         let response = run(
@@ -1079,15 +1090,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pre_flight_carries_the_tenant_and_the_context_link() {
+    async fn the_pre_flight_carries_the_tenant_and_not_the_context_link() {
+        // The request carries a context link; the pre-flight leaves it behind, so the broker answers
+        // under the core context alone, which is the context the answer is read under.
         let server = MockServer::start().await;
         Mock::given(any())
             .and(header("NGSILD-Tenant", "acme"))
-            .and(header(
-                "Link",
-                "<https://example.test/context.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\"",
-            ))
-            .respond_with(json_response(&typed("Vehicle")))
+            .respond_with(json_response(&typed(VEHICLE)))
             .mount(&server)
             .await;
 
@@ -1106,7 +1115,13 @@ mod tests {
         assert_eq!(
             response.status(),
             StatusCode::OK,
-            "the pre-flight only matches when both headers are carried across"
+            "the pre-flight only matches when the tenant is carried across"
+        );
+        let received = server.received_requests().await.unwrap_or_default();
+        assert_eq!(received.len(), 1);
+        assert!(
+            !received.iter().any(|asked| asked.headers.contains_key("Link")),
+            "the pre-flight carried a Link header"
         );
     }
 
@@ -1118,7 +1133,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(any())
             .and(header("Accept", "application/ld+json"))
-            .respond_with(json_response(&typed("Vehicle")))
+            .respond_with(json_response(&typed(VEHICLE)))
             .mount(&server)
             .await;
 
@@ -1274,7 +1289,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_join_answer_to_a_read_by_id_is_judged_after_the_pre_flight() {
-        let server = broker(&typed("Vehicle")).await;
+        let server = broker(&typed(VEHICLE)).await;
         let answer = json!([typed("Vehicle"), building("urn:ngsi-ld:Building:1")]);
 
         let response = run_with(
@@ -1560,7 +1575,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_registration_update_or_delete_is_judged_by_the_registration_that_exists() {
-        for (existing, expected) in [("Building", StatusCode::NOT_FOUND), ("Vehicle", StatusCode::OK)] {
+        for (existing, expected) in [("Building", StatusCode::NOT_FOUND), (VEHICLE, StatusCode::OK)] {
             let server = broker(&registering(existing)).await;
 
             for method in [Method::PATCH, Method::DELETE] {
@@ -1590,7 +1605,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_registration_update_to_a_forbidden_type_is_refused() {
-        let server = broker(&registering("Vehicle")).await;
+        let server = broker(&registering(VEHICLE)).await;
         let seen = Seen::default();
         let response = run(
             &server.uri(),
@@ -1729,10 +1744,7 @@ mod tests {
             ),
             "type=Vehicle",
         );
-        let types = TypeEnforcementLayer::new(
-            Arc::new(Preflight::new(Url::parse("http://127.0.0.1:1").unwrap(), 64 * 1024).unwrap()),
-            64 * 1024,
-        );
+        let types = TypeEnforcementLayer::new(preflight("http://127.0.0.1:1"), 64 * 1024);
         let mut service = LinkedEntityLayer::new().layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(types.layer(upstream(&seen))));
 
         let response = service.call(request).await.unwrap_or_else(|error| match error {});

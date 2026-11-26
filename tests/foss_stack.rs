@@ -167,7 +167,12 @@ async fn stack_over(identity: PolicyIdentity, policies: &str) -> (TempDir, BoxCl
     // Innermost outwards. The order is the point: the operation, the query and the context are
     // resolved before authorization needs them, authorization runs before the enforcement that reads its decision, and the error
     // handler is outermost so nothing below it has to know how to render a refusal.
-    let preflight = Preflight::new(Url::parse("http://broker.invalid").expect("a URL"), 64 * 1024).expect("the pre-flight client should build");
+    let preflight = Preflight::new(
+        Url::parse("http://broker.invalid").expect("a URL"),
+        64 * 1024,
+        Arc::new(resolver.core().clone()),
+    )
+    .expect("the pre-flight client should build");
     let entity_type = TypeEnforcementLayer::new(Arc::new(preflight), 64 * 1024);
     let service = entity_type.layer(upstream());
     let service = AttributeFilterLayer::new(64 * 1024).layer(BoxCloneService::new(service));

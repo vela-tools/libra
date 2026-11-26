@@ -95,7 +95,7 @@ async fn a_batch_upsert_declaring_a_forbidden_type_is_refused_without_a_pre_flig
 
 #[tokio::test]
 async fn a_batch_merge_of_an_allowed_entity_is_forwarded() {
-    let server = holding("entities", "Vehicle").await;
+    let server = holding("entities", VEHICLE).await;
     let seen = Seen::default();
 
     let response = run(
@@ -228,7 +228,7 @@ async fn a_batch_delete_of_an_entity_the_broker_does_not_hold_is_refused_as_one_
 
 #[tokio::test]
 async fn repeated_identifiers_in_a_batch_delete_are_pre_flighted_once() {
-    let server = broker(&typed("Vehicle")).await;
+    let server = broker(&typed(VEHICLE)).await;
 
     let response = run(
         &server.uri(),
@@ -255,7 +255,7 @@ fn past_the_limit(shape: impl Fn(usize) -> String) -> String {
 
 #[tokio::test]
 async fn a_batch_past_the_limit_is_refused_before_any_pre_flight() {
-    let server = broker(&typed("Vehicle")).await;
+    let server = broker(&typed(VEHICLE)).await;
 
     for (uri, body) in [
         ("/ngsi-ld/v1/entityOperations/delete", past_the_limit(|n| format!(r#""urn:e:{n}""#))),

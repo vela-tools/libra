@@ -76,8 +76,9 @@ pub async fn check_request(
             return Err(withheld());
         };
 
-        // The broker's own document: one this layer cannot read is one it cannot show is allowed.
-        check_coverage(&entity_types(existing).map_err(|_| withheld())?, restriction, context).map_err(|_| withheld())?;
+        // The broker's own document: one this layer cannot read is one it cannot show is allowed. Its
+        // types are read under the context the broker compacted it with, not the request's.
+        check_coverage(&entity_types(existing).map_err(|_| withheld())?, restriction, preflight.answer_context()).map_err(|_| withheld())?;
         debug!(registration = %id, "the addressed registration registers allowed types only");
     }
 

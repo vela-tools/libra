@@ -250,6 +250,7 @@ mod tests {
     use jstrict::{Print, Value, json, object::Key};
     use libra_config::representation::RepresentationStrictness;
     use libra_json_body::{request_body::RequestBody, strict};
+    use libra_jsonld_term_expansion::resolved::ResolvedContext;
     use libra_linked_entity_layer::layer::LinkedEntityLayer;
     use libra_ngsi_ld_operation_layer::layer::{OperationLayer, classify};
     use libra_ngsi_ld_query::{parameter_name::ParameterName, parameters::QueryParameters};
@@ -272,6 +273,15 @@ mod tests {
     };
 
     const ENTITY: &str = "urn:ngsi-ld:Vehicle:1";
+
+    /// A pre-flight client asking `broker_url`.
+    ///
+    /// A scope is not a name, so its answers are read under an empty context: nothing here expands one.
+    fn preflight(broker_url: &str) -> Arc<Preflight> {
+        let core = Arc::new(ResolvedContext::from_json("{}").expect("the stand-in context should process"));
+
+        Arc::new(Preflight::new(Url::parse(broker_url).expect("a URL"), 64 * 1024, core).expect("the client should build"))
+    }
 
     fn restriction(allowed: &[&str], scope_on_write: MemberOnWrite) -> ScopeRestriction {
         ScopeRestriction {
@@ -433,10 +443,7 @@ mod tests {
 
     /// The layer under the four that resolve, above authorization, what it reads.
     async fn run_replying(broker_url: &str, request: Request, seen: &Seen, reply: Reply) -> Response {
-        let scope = ScopeEnforcementLayer::new(
-            Arc::new(Preflight::new(Url::parse(broker_url).expect("a URL"), 64 * 1024).expect("the client should build")),
-            64 * 1024,
-        );
+        let scope = ScopeEnforcementLayer::new(preflight(broker_url), 64 * 1024);
         let mut service = OperationLayer::new().layer(QueryLayer::new().layer(
             LinkedEntityLayer::new().layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(scope.layer(upstream_replying(seen, reply)))),
         ));
@@ -937,17 +944,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pre_flight_carries_the_tenant_and_the_context_link() {
+    async fn the_pre_flight_carries_the_tenant_and_not_the_context_link() {
         // Without the tenant the pre-flight reads a different data set, and the entity it finds is
-        // not the one the request is about. Without the Link the names in the answer mean
-        // something other than what the request meant by them.
+        // not the one the request is about. The request's context link stays behind: the broker
+        // answers under the core context alone, the context the answer is read under.
         let server = MockServer::start().await;
         Mock::given(any())
             .and(header("NGSILD-Tenant", "acme"))
-            .and(header(
-                "Link",
-                "<https://example.test/context.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\"",
-            ))
             .respond_with(json_response(&scoped(json!("/Madrid/Gardens"))))
             .mount(&server)
             .await;
@@ -967,7 +970,13 @@ mod tests {
         assert_eq!(
             response.status(),
             StatusCode::OK,
-            "the pre-flight only matches when both headers are carried across"
+            "the pre-flight only matches when the tenant is carried across"
+        );
+        let received = server.received_requests().await.unwrap_or_default();
+        assert_eq!(received.len(), 1);
+        assert!(
+            !received.iter().any(|asked| asked.headers.contains_key("Link")),
+            "the pre-flight carried a Link header"
         );
     }
 
@@ -1837,10 +1846,7 @@ mod tests {
             ),
             "scopeQ=%2FMadrid%2FParks",
         );
-        let scope = ScopeEnforcementLayer::new(
-            Arc::new(Preflight::new(Url::parse("http://127.0.0.1:1").unwrap(), 64 * 1024).unwrap()),
-            64 * 1024,
-        );
+        let scope = ScopeEnforcementLayer::new(preflight("http://127.0.0.1:1"), 64 * 1024);
         let mut service = LinkedEntityLayer::new()
             .layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(scope.layer(upstream_replying(&seen, Reply::json(&json!([]))))));
 

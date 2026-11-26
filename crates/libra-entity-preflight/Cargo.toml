@@ -14,6 +14,7 @@ http = "1.5.0"
 jstrict = "0.16.0"
 libra-fetched-body.workspace = true
 libra-json-body.workspace = true
+libra-jsonld-term-expansion.workspace = true
 libra-ngsi-ld-operation.workspace = true
 libra-ngsi-ld-representation.workspace = true
 libra-tenant.workspace = true

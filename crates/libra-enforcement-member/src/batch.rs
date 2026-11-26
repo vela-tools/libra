@@ -114,7 +114,9 @@ mod tests {
     use super::*;
     use http::Request;
     use libra_entity_preflight::batch::MAX_BATCH_ENTITIES;
+    use libra_jsonld_term_expansion::resolved::ResolvedContext;
     use pretty_assertions::assert_eq;
+    use std::sync::Arc;
     use url::Url;
 
     /// A refusal of a judged entity, standing in for a restriction's own error.
@@ -130,7 +132,10 @@ mod tests {
 
     /// A pre-flight client whose broker never answers: every test here is decided before one is sent.
     fn unreachable() -> Preflight {
-        Preflight::new(Url::parse("http://127.0.0.1:1").expect("the test URL should parse"), 64 * 1024).expect("the test client should build")
+        // Nothing here reads a name, so the context its answers are read under is an empty one.
+        let core = Arc::new(ResolvedContext::from_json("{}").expect("the stand-in context should process"));
+
+        Preflight::new(Url::parse("http://127.0.0.1:1").expect("the test URL should parse"), 64 * 1024, core).expect("the test client should build")
     }
 
     /// Request parts as the context layer leaves them, with `body` read from `bytes`.

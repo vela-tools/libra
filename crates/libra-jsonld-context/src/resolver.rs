@@ -54,7 +54,8 @@ pub struct ContextResolver {
     loader: AllowListLoader,
     /// The core context, parsed once and processed last in every resolution.
     core: SyntaxContext,
-    /// The core context on its own, to tell a caller's term apart from a redefinition of a core one.
+    /// The core context on its own, to tell a caller's term apart from a redefinition of a core one,
+    /// and to read an answer the broker compacted under it.
     core_terms: ResolvedContext,
 }
 
@@ -136,6 +137,16 @@ impl ContextResolver {
         // The caller's context first, the core context last. Later definitions win in JSON-LD, so
         // this is what makes the core context authoritative over anything the caller sends.
         self.with_core_last(caller.as_ref()).await
+    }
+
+    /// The core context alone, which is what a request carrying no context of its own is read under.
+    ///
+    /// It is also the context a broker compacts its answer under when it is asked with no context
+    /// (NGSI-LD clause 6.3.5), so an answer Libra asked for that way is read under this one and no
+    /// other.
+    #[must_use]
+    pub const fn core(&self) -> &ResolvedContext {
+        &self.core_terms
     }
 
     /// Makes a context available without fetching it.
@@ -353,6 +364,23 @@ mod tests {
             ExpandedIri::new("https://uri.etsi.org/ngsi-ld/default-context/Widget"),
             "an undefined term must fall back to the default context, as the broker does"
         );
+    }
+
+    #[tokio::test]
+    async fn the_core_context_alone_reads_every_name_as_a_request_with_no_context_does() {
+        let resolver = resolver(&JsonLd::default());
+        let unannounced = resolver.resolve(&RequestContext::default()).await.unwrap();
+
+        for name in [
+            "Property",
+            "location",
+            "scope",
+            "Widget",
+            "https://uri.fiware.org/ns/data-models#Vehicle",
+            "ngsi-ld:Vehicle",
+        ] {
+            assert_eq!(resolver.core().expand(&Term::new(name)), unannounced.expand(&Term::new(name)), "{name}");
+        }
     }
 
     #[tokio::test]

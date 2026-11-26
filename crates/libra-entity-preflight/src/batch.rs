@@ -98,6 +98,7 @@ impl Preflight {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libra_jsonld_term_expansion::resolved::ResolvedContext;
     use pretty_assertions::assert_eq;
     use std::{
         iter::repeat_n,
@@ -110,6 +111,11 @@ mod tests {
     };
     use url::Url;
     use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate, matchers::method};
+
+    /// A stand-in for the core context; nothing here reads a name.
+    fn core() -> Arc<ResolvedContext> {
+        Arc::new(ResolvedContext::from_json("{}").expect("the stand-in should process"))
+    }
 
     fn ids(names: &[&str]) -> Vec<ResourceId> {
         names.iter().map(|name| ResourceId::new(*name)).collect()
@@ -169,7 +175,7 @@ mod tests {
             })
             .mount(&server)
             .await;
-        let preflight = Preflight::new(Url::parse(&server.uri()).unwrap(), 1024).unwrap();
+        let preflight = Preflight::new(Url::parse(&server.uri()).unwrap(), 1024, core()).unwrap();
         let names: Vec<ResourceId> = (0..40).map(|n| ResourceId::new(format!("urn:e:{n}"))).collect();
 
         let mut judged = Vec::new();
@@ -189,7 +195,7 @@ mod tests {
     async fn the_first_refusal_ends_the_walk() {
         let server = MockServer::start().await;
         Mock::given(method("GET")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
-        let preflight = Preflight::new(Url::parse(&server.uri()).unwrap(), 1024).unwrap();
+        let preflight = Preflight::new(Url::parse(&server.uri()).unwrap(), 1024, core()).unwrap();
 
         let mut judged = 0;
         let outcome = preflight

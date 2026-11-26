@@ -123,8 +123,10 @@ fn assemble(
 
     // The type and scope layers reach the broker to ask what an entity is, through one client and
     // its one connection pool. Built here rather than in the router, which does no I/O and cannot
-    // fail.
-    let preflight = Arc::new(Preflight::new(config.broker.url.clone(), config.payload.max_body_size_bytes)?); // the client owns its address, the configuration is borrowed
+    // fail. It asks with no context, so its answers are read under the core context the request
+    // path resolves a context-free request with.
+    let core = Arc::new(request_path.resolver.core().clone()); // the client keeps its own copy for every answer it reads, the resolver is borrowed
+    let preflight = Arc::new(Preflight::new(config.broker.url.clone(), config.payload.max_body_size_bytes, core)?); // the client owns its address, the configuration is borrowed
     let layers = EnforcementLayers {
         time: TimeEnforcementLayer::new(config.payload.max_body_size_bytes),
         scope: ScopeEnforcementLayer::new(Arc::clone(&preflight), config.payload.max_body_size_bytes),

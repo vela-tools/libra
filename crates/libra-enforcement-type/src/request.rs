@@ -10,6 +10,11 @@
 //!   [`libra_enforcement_member::batch`] pre-flights.
 //! * A request that names one entity does not name a type at all. Those are pre-flighted.
 //!
+//! The request's own names are expanded under the request's context. The types a pre-flight
+//! answers with are expanded under the context the broker compacted that answer with, which the
+//! pre-flight hands out, and never under the request's: they are the broker's spelling of what it
+//! stores, not the caller's.
+//!
 //! What a request asks for in Linked Entity Retrieval (in its query string, a `Query` body or a
 //! subscription's notification) is resolved above authorization and judged in the layer, not here.
 
@@ -62,7 +67,8 @@ pub async fn enforce(
         EntityTarget::BatchQuery => narrow_query_body(request, restriction, context),
         EntityTarget::BatchDelete => {
             let (parts, body) = request.into_parts();
-            batch::check_deleted(&parts, preflight, |id, answer| document::check_stored(answer, restriction, context, id)).await?;
+            let compacted_under = preflight.answer_context();
+            batch::check_deleted(&parts, preflight, |id, answer| document::check_stored(answer, restriction, compacted_under, id)).await?;
 
             Ok(Request::from_parts(parts, body))
         }
@@ -90,8 +96,9 @@ async fn overwrite(
 ) -> Result<Request, TypeError> {
     let (parts, body) = check_body(request, restriction, context, restriction.on_write())?.into_parts();
 
+    let compacted_under = preflight.answer_context();
     batch::check_stored(&parts, preflight, endpoint, |id, stored| {
-        document::check_stored(Ok(stored), restriction, context, id)
+        document::check_stored(Ok(stored), restriction, compacted_under, id)
     })
     .await?;
 
@@ -116,7 +123,7 @@ async fn single_entity(
     };
 
     let answer = preflight.entity(id, EntityEndpoint::for_resource(&operation.resource), request.headers()).await;
-    document::check_stored(answer, restriction, context, id)?;
+    document::check_stored(answer, restriction, preflight.answer_context(), id)?;
 
     debug!(entity = %id, "the addressed entity is of an allowed type");
 

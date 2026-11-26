@@ -107,8 +107,13 @@ pub fn check_entity(
 /// An entity the broker does not hold, and one of a type outside the restriction, are refused
 /// alike, naming only the identifier the caller sent: the stored type is what the restriction
 /// keeps from this caller, and a refusal that told the two apart would say which identifiers exist
-/// under it. A stored type the request's context cannot expand is refused the same way, since its
-/// name is stored data too.
+/// under it. A stored type that cannot be expanded is refused the same way, since its name is
+/// stored data too.
+///
+/// `compacted_under` is the context the broker compacted the answer with, which the pre-flight
+/// hands out. It is never the request's context: the stored type is the broker's spelling of an
+/// IRI it holds, and read under a context the caller chose it would name whichever IRI that context
+/// gives the same spelling.
 ///
 /// # Errors
 ///
@@ -119,7 +124,7 @@ pub fn check_entity(
 pub fn check_stored(
     answer: Result<Value, PreflightError>,
     restriction: &CompiledTypeRestriction,
-    context: &ResolvedContext,
+    compacted_under: &ResolvedContext,
     id: &ResourceId,
 ) -> Result<(), TypeError> {
     // Cloned because the error owns the identifier and the request keeps its own.
@@ -141,7 +146,7 @@ pub fn check_stored(
         return Err(TypeError::MissingType { at });
     }
 
-    match first_denied(&names, restriction, context) {
+    match first_denied(&names, restriction, compacted_under) {
         Ok(None) => Ok(()),
         Ok(Some(_)) | Err(TypeError::Unresolvable { .. }) => Err(withheld()),
         Err(other) => Err(other),

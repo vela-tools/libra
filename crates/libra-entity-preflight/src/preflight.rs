@@ -1,13 +1,11 @@
 //! The client that fetches one entity from the broker.
 
 use crate::error::PreflightError;
-use http::{
-    HeaderMap,
-    header::{ACCEPT, LINK},
-};
+use http::{HeaderMap, header::ACCEPT};
 use jstrict::Value;
 use libra_fetched_body::{FetchedBodyError, read};
 use libra_json_body::strict::parse;
+use libra_jsonld_term_expansion::resolved::ResolvedContext;
 use libra_ngsi_ld_operation::{
     path::API_PREFIX,
     resource::{Resource, ResourceId},
@@ -16,7 +14,7 @@ use libra_ngsi_ld_representation::accept::MediaType;
 use libra_tenant::TENANT_HEADER;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use reqwest::{Client, redirect::Policy};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use url::Url;
 
 /// How long a pre-flight may take before the request it guards is refused.
@@ -118,17 +116,24 @@ pub struct Preflight {
     client: Client,
     broker_url: Url,
     max_body_bytes: usize,
+    /// The context every answer is compacted under, and so the only one it may be read under.
+    core: Arc<ResolvedContext>,
 }
 
 impl Preflight {
     /// Builds the pre-flight client.
+    ///
+    /// `core` is the core context alone, as a request carrying no context of its own is resolved.
+    /// A pre-flight carries no context of the request it vouches for, so the broker compacts every
+    /// answer under the core context alone (NGSI-LD clause 6.3.5), and [`Preflight::answer_context`]
+    /// hands `core` back for reading it.
     ///
     /// # Errors
     ///
     /// Returns [`PreflightError::Client`] if the HTTP client cannot be built. Reported at
     /// construction rather than on the first request, so a deployment that cannot pre-flight finds
     /// out at startup.
-    pub fn new(broker_url: Url, max_body_bytes: usize) -> Result<Preflight, PreflightError> {
+    pub fn new(broker_url: Url, max_body_bytes: usize, core: Arc<ResolvedContext>) -> Result<Preflight, PreflightError> {
         // No redirect is followed: the pre-flight reads the entity at the address the request
         // names, and a broker answer that points elsewhere is a refusal, not a second address to
         // judge the request by.
@@ -142,7 +147,20 @@ impl Preflight {
             client,
             broker_url,
             max_body_bytes,
+            core,
         })
+    }
+
+    /// The context the names in every answer of this pre-flight are read under.
+    ///
+    /// It is the context the broker compacted the answer with, which is the core context alone,
+    /// whatever context the request itself carried. A stored entity's `type` is the broker's data,
+    /// spelled the way the broker chose to compact it: read under the request's own context
+    /// instead, a name the broker wrote for one IRI would be taken for whichever IRI the caller's
+    /// context gave that name.
+    #[must_use]
+    pub fn answer_context(&self) -> &ResolvedContext {
+        &self.core
     }
 
     /// Fetches one entity, whole.
@@ -153,13 +171,18 @@ impl Preflight {
     /// `application/geo+json` would send something else, and the reading would be wrong rather
     /// than absent.
     ///
-    /// `headers` are the ones the request arrived with. Two of them are carried across, and each
-    /// one changes the answer:
+    /// `headers` are the ones the request arrived with. One of them is carried across:
+    /// `NGSILD-Tenant`, which decides which data set the entity is looked up in. Without it the
+    /// pre-flight would read the default tenant and judge the request against another entity.
     ///
-    /// * `NGSILD-Tenant` decides which data set the entity is looked up in. Without it the
-    ///   pre-flight would read the default tenant and judge the request against another entity.
-    /// * `Link` carries the request's `@context`, so the names in the answer are compacted the way
-    ///   the request's own names are written, which is what makes the two comparable.
+    /// The request's `@context` is not carried, in any channel. A retrieval takes its context from a
+    /// `Link` header alone (NGSI-LD clause 6.3.5), so an inline `@context` cannot travel on it, and
+    /// a context named in one of several `Link` headers reaches the broker only if both read the
+    /// same header. Asked with none, the broker compacts the answer under the core context alone,
+    /// which Libra holds as well, so the answer is read under exactly the context it was written in;
+    /// see [`Preflight::answer_context`]. The comparison does not need the two spelled alike: the
+    /// request's names are expanded under the request's context, the answer's under the core
+    /// context, and the IRIs are compared.
     ///
     /// Nothing else is forwarded. `Authorization` is not: the caller's credential stops at Libra,
     /// and the authentication layer has removed it before any pre-flight runs; it is left out here
@@ -179,8 +202,9 @@ impl Preflight {
     /// Fetches one context source registration, whole (NGSI-LD clause 5.9.3).
     ///
     /// An update or a delete of a registration names it by identifier alone, so what it registers
-    /// and in which scope is read from the broker first, exactly as it is for an entity. The same
-    /// headers are carried across, for the same reasons as [`Preflight::entity`].
+    /// and in which scope is read from the broker first, exactly as it is for an entity. The tenant
+    /// is carried across and the request's context is not, for the same reasons as
+    /// [`Preflight::entity`], so the answer is read under [`Preflight::answer_context`] too.
     ///
     /// # Errors
     ///
@@ -193,10 +217,8 @@ impl Preflight {
     async fn fetch(&self, url: Url, headers: &HeaderMap) -> Result<Value, PreflightError> {
         let mut pending = self.client.get(url).header(ACCEPT, MediaType::JsonLd.as_str());
 
-        for name in [TENANT_HEADER, LINK] {
-            if let Some(value) = headers.get(&name) {
-                pending = pending.header(name, value);
-            }
+        if let Some(tenant) = headers.get(&TENANT_HEADER) {
+            pending = pending.header(TENANT_HEADER, tenant);
         }
 
         let response = pending
@@ -251,12 +273,18 @@ mod tests {
         HeaderMap,
         HeaderValue,
         StatusCode,
-        header::{ACCEPT, AUTHORIZATION},
+        header::{ACCEPT, AUTHORIZATION, LINK},
     };
     use jstrict::{Value, json};
     use libra_json_body::{error::BodyError, nesting::MAX_DEPTH};
+    use libra_jsonld_term_expansion::{
+        name::{ExpandedIri, Term},
+        resolved::ResolvedContext,
+    };
     use libra_ngsi_ld_operation::resource::{Resource, ResourceId};
+    use libra_tenant::TENANT_HEADER;
     use pretty_assertions::assert_eq;
+    use std::sync::Arc;
     use url::Url;
     use wiremock::{
         Mock,
@@ -265,8 +293,13 @@ mod tests {
         matchers::{header, method, path, query_param_is_missing},
     };
 
+    /// A stand-in for the core context, reduced to the vocabulary it expands undefined names into.
+    fn core() -> Arc<ResolvedContext> {
+        Arc::new(ResolvedContext::from_json(r#"{"@vocab": "https://uri.etsi.org/ngsi-ld/default-context/"}"#).expect("the stand-in should process"))
+    }
+
     fn preflight() -> Preflight {
-        Preflight::new(Url::parse("http://broker.test:1026/").expect("a URL"), 1024).expect("the client should build")
+        Preflight::new(Url::parse("http://broker.test:1026/").expect("a URL"), 1024, core()).expect("the client should build")
     }
 
     fn url_for(id: &str, endpoint: EntityEndpoint) -> String {
@@ -312,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_trailing_slash_on_the_broker_url_does_not_double_up() {
-        let trimmed = Preflight::new(Url::parse("http://broker.test:1026").expect("a URL"), 1024).expect("the client should build");
+        let trimmed = Preflight::new(Url::parse("http://broker.test:1026").expect("a URL"), 1024, core()).expect("the client should build");
         let id = ResourceId::new("urn:e:1");
 
         assert_eq!(
@@ -343,7 +376,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024).expect("the client should build");
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024, core()).expect("the client should build");
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer abc"));
 
@@ -352,6 +385,47 @@ mod tests {
             Some(json!({ "id": "urn:r:1", "type": "ContextSourceRegistration" }))
         );
         assert!(!carried_a_credential(&server).await);
+    }
+
+    #[tokio::test]
+    async fn the_pre_flight_carries_the_tenant_and_none_of_the_requests_context() {
+        // However the request named its context, the answer comes back compacted under the core
+        // context alone, which is the context it is then read under.
+        let server = broker_answering(json_ld(r#"{"id":"urn:e:1","type":"Building"}"#)).await;
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024, core()).expect("the client should build");
+        let mut headers = HeaderMap::new();
+        headers.insert(TENANT_HEADER, HeaderValue::from_static("acme"));
+        headers.append(LINK, HeaderValue::from_static("<https://example.test/next>; rel=\"next\""));
+        headers.append(
+            LINK,
+            HeaderValue::from_static("<https://example.test/context.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\""),
+        );
+
+        assert!(preflight.entity(&ResourceId::new("urn:e:1"), EntityEndpoint::Current, &headers).await.is_ok());
+        assert!(
+            preflight.registration(&ResourceId::new("urn:e:1"), &headers).await.is_err(),
+            "nothing is mounted there"
+        );
+
+        let received = server.received_requests().await.unwrap_or_default();
+        assert_eq!(received.len(), 2);
+        for request in &received {
+            assert_eq!(
+                request.headers.get(TENANT_HEADER).map(HeaderValue::as_bytes),
+                Some(&b"acme"[..]),
+                "{}",
+                request.url
+            );
+            assert!(!request.headers.contains_key(LINK), "{} carried a Link header", request.url);
+        }
+    }
+
+    #[test]
+    fn the_answer_is_read_under_the_context_the_pre_flight_was_given() {
+        assert_eq!(
+            preflight().answer_context().expand(&Term::new("Building")),
+            Some(ExpandedIri::new("https://uri.etsi.org/ngsi-ld/default-context/Building"))
+        );
     }
 
     /// Whether any request the broker received carried an `Authorization` header.
@@ -396,7 +470,7 @@ mod tests {
     }
 
     async fn fetch(server: &MockServer, limit: usize) -> Result<Value, PreflightError> {
-        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), limit).expect("the client should build");
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), limit, core()).expect("the client should build");
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer abc"));
 
