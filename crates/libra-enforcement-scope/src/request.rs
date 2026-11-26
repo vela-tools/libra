@@ -83,6 +83,7 @@ pub async fn enforce(request: Request, operation: &Operation, restriction: &Scop
             Ok(Request::from_parts(parts, body))
         }
         EntityTarget::SubscriptionCreate => narrow_subscription(request, restriction),
+        EntityTarget::CollectionPurge => Err(Unnarrowable::Purge.into()),
         EntityTarget::ExistingSubscriptions => Err(Unnarrowable::ExistingSubscriptions.into()),
         EntityTarget::Untouched => Ok(request),
     }

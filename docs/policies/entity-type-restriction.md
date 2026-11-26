@@ -28,6 +28,14 @@ A create whose payload names a forbidden type is refused before the broker is re
 
 `type-on-write` decides what a payload that names no `type` means. `required`, the default, refuses it. A write whose type nobody can name is a write the restriction cannot judge. `optional` forwards it and judges the payload by what it does carry. A replace (`PUT`) is judged by the entity as it exists, so it never needs `optional`.
 
+## Purges
+
+A purge, `DELETE /entities`, from a caller under a type restriction is refused with `403`, whatever it selects.
+
+A purge deletes every entity its query string selects and answers with none of them, so nothing comes back that could be judged. Its `type` selection cannot hold it inside the restriction either. A type selection matches an entity when any one of the entity's types matches, so even `type=Vehicle` deletes an entity typed both `Vehicle` and `Building`, which a delete by identifier refuses. No selection can ask for only the entities whose every type is allowed.
+
+To delete several entities, send a batch delete (`POST /entityOperations/delete`). It names each entity, and each is judged by the types the broker holds it under, as a delete by identifier is. A purge from a caller whose decision carries no restriction is forwarded unchanged.
+
 ## What is unchanged
 
 An `entity-types` *condition* is a different thing from this restriction. It still compares the whole selection. An allow whose condition says `entity-types = ["Vehicle"]` does not cover `?type=Vehicle,Building`, while the restriction narrows it. The condition decides whether the policy matches at all. The restriction decides what an allowed request reaches.
@@ -46,6 +54,7 @@ allowed = ["Vehicle"]
 | `GET /entities?type=Vehicle;Building` | `403`: the conjunction names a forbidden type |
 | `GET /entities/urn:example:Building:1` | `404`, same body as a nonexistent identifier, whether or not the broker holds it |
 | `POST /entities` with `"type": "Building"` | `403` before the broker is reached |
+| `DELETE /entities?type=Vehicle` | `403`: a purge is refused under a type restriction |
 | `GET /types/Building` | `403` |
 
 Context source registrations are judged by the types they register rather than by the request's `type`. See [context source registrations](context-source-registrations.md).

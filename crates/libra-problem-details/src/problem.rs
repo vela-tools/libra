@@ -2,7 +2,13 @@
 
 use crate::challenge::Challenge;
 use axum::{
-    http::{StatusCode, Uri, header::WWW_AUTHENTICATE},
+    http::{
+        HeaderValue,
+        Method,
+        StatusCode,
+        Uri,
+        header::{ALLOW, WWW_AUTHENTICATE},
+    },
     response::{IntoResponse, Response},
 };
 use iri_rs::Iri;
@@ -52,8 +58,16 @@ pub enum Problem {
     Forbidden(String),
 
     /// The method is not allowed on this resource.
-    #[error("Method Not Allowed: {0}")]
-    MethodNotAllowed(String),
+    ///
+    /// Carries the methods that are, because a `405` must name them in `Allow` (RFC 9110, section
+    /// 15.5.6, and NGSI-LD clause 6.3.2).
+    #[error("Method Not Allowed: {detail}")]
+    MethodNotAllowed {
+        /// The methods the resource allows, written into the `Allow` header.
+        allow: Vec<Method>,
+        /// What the caller is told.
+        detail: String,
+    },
 
     /// The path is not one Libra serves.
     ///
@@ -112,7 +126,7 @@ impl Problem {
         match self {
             Problem::Unauthorized { .. } => StatusCode::UNAUTHORIZED,
             Problem::Forbidden(_) => StatusCode::FORBIDDEN,
-            Problem::MethodNotAllowed(_) => StatusCode::METHOD_NOT_ALLOWED,
+            Problem::MethodNotAllowed { .. } => StatusCode::METHOD_NOT_ALLOWED,
             Problem::NotFound(_) => StatusCode::NOT_FOUND,
             Problem::NotAcceptable(_) => StatusCode::NOT_ACCEPTABLE,
             Problem::BadGateway(_) => StatusCode::BAD_GATEWAY,
@@ -131,7 +145,7 @@ impl Problem {
         match self {
             Problem::Unauthorized { .. } => &type_uri::UNAUTHORIZED,
             Problem::Forbidden(_) => &type_uri::ACCESS_DENIED,
-            Problem::MethodNotAllowed(_) => &type_uri::METHOD_NOT_ALLOWED,
+            Problem::MethodNotAllowed { .. } => &type_uri::METHOD_NOT_ALLOWED,
             Problem::NotFound(_) => &type_uri::NOT_FOUND,
             Problem::NotAcceptable(_) => &type_uri::NOT_ACCEPTABLE,
             Problem::BadGateway(_) => &type_uri::BAD_GATEWAY,
@@ -151,7 +165,7 @@ impl Problem {
         match self {
             Problem::Unauthorized { .. } => "Unauthorized",
             Problem::Forbidden(_) => "Access Denied",
-            Problem::MethodNotAllowed(_) => "Method Not Allowed",
+            Problem::MethodNotAllowed { .. } => "Method Not Allowed",
             Problem::NotFound(_) => "Resource Not Found",
             Problem::NotAcceptable(_) => "Not Acceptable",
             Problem::BadGateway(_) => "Bad Gateway",
@@ -175,7 +189,7 @@ impl Problem {
         match self {
             Problem::Unauthorized { .. }
             | Problem::Forbidden(_)
-            | Problem::MethodNotAllowed(_)
+            | Problem::MethodNotAllowed { .. }
             | Problem::NotFound(_)
             | Problem::NotAcceptable(_)
             | Problem::PayloadTooLarge(_)
@@ -197,7 +211,7 @@ impl Problem {
         match self {
             Problem::Unauthorized { .. }
             | Problem::Forbidden(_)
-            | Problem::MethodNotAllowed(_)
+            | Problem::MethodNotAllowed { .. }
             | Problem::NotFound(_)
             | Problem::NotAcceptable(_)
             | Problem::PayloadTooLarge(_)
@@ -235,6 +249,14 @@ impl Problem {
             response.headers_mut().insert(WWW_AUTHENTICATE, challenge.header_value());
         }
 
+        if let Problem::MethodNotAllowed { allow, .. } = self {
+            let methods = allow.iter().map(Method::as_str).collect::<Vec<_>>().join(", ");
+            // A method is an HTTP token, so a list of them is always a valid header value.
+            if let Ok(value) = HeaderValue::from_str(&methods) {
+                response.headers_mut().insert(ALLOW, value);
+            }
+        }
+
         response
     }
 }
@@ -259,7 +281,10 @@ mod tests {
                 detail: String::new(),
             },
             Problem::Forbidden(String::new()),
-            Problem::MethodNotAllowed(String::new()),
+            Problem::MethodNotAllowed {
+                allow: vec![Method::GET],
+                detail: String::new(),
+            },
             Problem::NotFound(String::new()),
             Problem::NotAcceptable(String::new()),
             Problem::BadGateway(String::new()),
@@ -379,6 +404,19 @@ mod tests {
     #[test]
     fn a_problem_other_than_a_401_carries_no_challenge() {
         assert!(!Problem::Forbidden(String::new()).to_response().headers().contains_key(WWW_AUTHENTICATE));
+    }
+
+    #[test]
+    fn a_405_names_the_methods_the_resource_allows() {
+        let response = Problem::MethodNotAllowed {
+            allow: vec![Method::GET, Method::POST, Method::DELETE],
+            detail: String::new(),
+        }
+        .to_response();
+
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response.headers().get(ALLOW), Some(&HeaderValue::from_static("GET, POST, DELETE")));
+        assert!(!Problem::Forbidden(String::new()).to_response().headers().contains_key(ALLOW));
     }
 
     #[test]

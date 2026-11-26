@@ -33,6 +33,14 @@ While a scope restriction is in force, the outbound request carries no `Accept-E
 
 `scope-on-write` decides what a payload that names no scope means. `required`, the default, refuses it. `optional` allows a write that leaves the scope unnamed. A payload that names scopes may name only allowed ones. An update, attribute write or delete of an existing entity requires every scope the entity carries to be allowed. That is judged through a pre-flight of the entity as it exists.
 
+## Purges
+
+A purge, `DELETE /entities`, from a caller under a scope restriction is refused with `403`, whatever it selects.
+
+A purge deletes every entity its query string selects and answers with none of them, so nothing comes back that could be judged. Its `scopeQ` cannot hold it inside the restriction either. A `scopeQ` matches an entity when any one of the entity's scopes matches, so even `scopeQ=/Madrid/A` deletes an entity scoped `[/Madrid/A, /Secret/X]`, which a delete by identifier refuses. No `scopeQ` can ask for only the entities whose every scope is allowed.
+
+To delete several entities, send a batch delete (`POST /entityOperations/delete`). It names each entity, and each is judged by every scope the broker holds it in, as a delete by identifier is. A purge from a caller whose decision carries no restriction is forwarded unchanged.
+
 ## Worked example
 
 Under a restriction allowing `/Madrid/#`:
@@ -46,5 +54,6 @@ Under a restriction allowing `/Madrid/#`:
 | the same entity scoped `[/Madrid/A, /Secret/X]` | answered, with `scope` reduced to `/Madrid/A` |
 | the same entity scoped `/Secret/X` | `404`, same body as a nonexistent identifier |
 | `PATCH` of an entity scoped `[/Madrid/A, /Secret/X]` | `403`: a write needs every scope |
+| `DELETE /entities?type=Vehicle&scopeQ=/Madrid/A` | `403`: a purge is refused under a scope restriction |
 
 Context source registrations are judged by the scopes they register. See [context source registrations](context-source-registrations.md).

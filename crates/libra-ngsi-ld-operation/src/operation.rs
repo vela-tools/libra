@@ -20,6 +20,81 @@ pub enum Mode {
     Write,
 }
 
+/// The HTTP method a classified request arrived with.
+///
+/// Kept beside the mode because the mode alone does not say which operation a path names. A create
+/// (clause 5.6.1) and a purge (clause 5.6.21) are both writes to `/entities`: the first carries its
+/// entity in the body, the second selects the entities it deletes with its query string, and a
+/// layer that judged one by the other's rules would be judging a request nobody sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verb {
+    /// `GET`.
+    Get,
+    /// `HEAD`: a `GET` answered without its body.
+    Head,
+    /// `OPTIONS`.
+    Options,
+    /// `POST`.
+    Post,
+    /// `PUT`.
+    Put,
+    /// `PATCH`.
+    Patch,
+    /// `DELETE`.
+    Delete,
+}
+
+impl Verb {
+    /// Every verb, in the order an `Allow` header lists them.
+    pub const ALL: [Self; 7] = [Self::Get, Self::Head, Self::Options, Self::Post, Self::Put, Self::Patch, Self::Delete];
+
+    /// The HTTP method of this verb.
+    #[must_use]
+    pub const fn method(self) -> Method {
+        match self {
+            Self::Get => Method::GET,
+            Self::Head => Method::HEAD,
+            Self::Options => Method::OPTIONS,
+            Self::Post => Method::POST,
+            Self::Put => Method::PUT,
+            Self::Patch => Method::PATCH,
+            Self::Delete => Method::DELETE,
+        }
+    }
+
+    /// The verb of an HTTP method.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OperationError::MethodNotAllowed`] for a method with no NGSI-LD meaning.
+    pub fn of(method: &Method) -> Result<Self, OperationError> {
+        // Refused rather than classified. `TRACE` echoes the request back with its headers, and by the
+        // time a request reaches the broker Libra has added identity headers of its own; a reflected
+        // response hands those to whoever asked. `CONNECT` asks the proxy to open a tunnel, which
+        // would carry traffic past every layer below this one.
+        let verb = if method == Method::GET {
+            Self::Get
+        } else if method == Method::HEAD {
+            Self::Head
+        } else if method == Method::OPTIONS {
+            Self::Options
+        } else if method == Method::POST {
+            Self::Post
+        } else if method == Method::PUT {
+            Self::Put
+        } else if method == Method::PATCH {
+            Self::Patch
+        } else if method == Method::DELETE {
+            Self::Delete
+        } else {
+            // Cloned because the error owns its method and the caller keeps the request's.
+            return Err(OperationError::MethodNotAllowed { method: method.clone() });
+        };
+
+        Ok(verb)
+    }
+}
+
 /// A classified NGSI-LD request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operation {
@@ -27,6 +102,8 @@ pub struct Operation {
     pub resource: Resource,
     /// Whether it reads or writes.
     pub mode: Mode,
+    /// The method it arrived with, which is what tells apart the operations that share a path.
+    pub verb: Verb,
 }
 
 impl Operation {
@@ -37,18 +114,28 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Returns [`OperationError`] when the method has no NGSI-LD meaning, or when the path could
-    /// be segmented differently by another hop. See [`crate::path`] for why those are refusals
-    /// rather than best-effort readings.
+    /// Returns [`OperationError`] when the method has no NGSI-LD meaning, or none on the collection
+    /// it is sent to, or when the path could be segmented differently by another hop. See
+    /// [`crate::path`] for why those are refusals rather than best-effort readings.
     pub fn classify(method: &Method, path: &str) -> Result<Option<Self>, OperationError> {
         let Some(segments) = Segments::parse(path)? else {
             return Ok(None);
         };
 
         let resource = classify_resource(&segments);
-        let mode = classify_mode(method, &resource)?;
+        let verb = Verb::of(method)?;
 
-        Ok(Some(Self { resource, mode }))
+        if !collection_defines(verb, &resource) {
+            // Cloned because the error owns its method and the caller keeps the request's.
+            return Err(OperationError::UndefinedMethod {
+                method: method.clone(),
+                allow: allowed_on(&resource),
+            });
+        }
+
+        let mode = classify_mode(verb, &resource);
+
+        Ok(Some(Self { resource, mode, verb }))
     }
 
     /// Whether this request only observes state.
@@ -58,69 +145,119 @@ impl Operation {
     }
 }
 
+/// The methods [`collection_defines`] lets through on `resource`, in [`Verb::ALL`] order.
+fn allowed_on(resource: &Resource) -> Vec<Method> {
+    Verb::ALL
+        .into_iter()
+        .filter(|verb| collection_defines(*verb, resource))
+        .map(Verb::method)
+        .collect()
+}
+
+/// Whether NGSI-LD defines an operation for `verb` on the collection `resource` names.
+///
+/// On these collections the method is what says which operation a request is, and the operations
+/// name their entities in different places: `POST /entities` in its body, `DELETE /entities` in its
+/// query string, `GET /entities` in its query string with a list of entities in the answer. A
+/// method the specification defines no operation for there has no rules of its own to be judged
+/// by, and judging it by the rules of an operation that shares its path judges it by a body or a
+/// filter that says nothing about what the broker would do with it. So it is refused here, before
+/// any layer reads it. `HEAD` and `OPTIONS` go where `GET` goes.
+///
+/// Every other path is `true`. Most name their operation by the path rather than by the method, or
+/// address one entity or one resource, which is judged by what is stored whatever the method. The
+/// collections of entity maps, snapshots and JSON-LD contexts are chosen by the method too, but no
+/// restriction judges them by a body: a type, scope or attribute restriction refuses entity maps,
+/// a policy that carries a restriction may not include snapshots, and a context carries no entity.
+/// The broker answers a method it does not define on any of them.
+const fn collection_defines(verb: Verb, resource: &Resource) -> bool {
+    match resource {
+        // Clauses 6.4.3.1 to 6.4.3.3: a create, a query and a purge.
+        Resource::Entities => !matches!(verb, Verb::Put | Verb::Patch),
+        // Clauses 6.8.3, 6.10.3, 6.12.3 and 6.18.3: a create and a query, nothing else.
+        Resource::TemporalEntities | Resource::Subscriptions | Resource::ContextSourceRegistrations | Resource::ContextSourceSubscriptions => {
+            !matches!(verb, Verb::Put | Verb::Patch | Verb::Delete)
+        }
+        // Clauses 6.14 to 6.17, 6.23, 6.24 and 6.31: a `POST` and nothing else.
+        Resource::EntityBatch { .. } | Resource::TemporalBatchQuery => matches!(verb, Verb::Post),
+        Resource::Entity { .. }
+        | Resource::EntityAttributes { .. }
+        | Resource::EntityAttribute { .. }
+        | Resource::TemporalEntity { .. }
+        | Resource::TemporalEntityAttributes { .. }
+        | Resource::TemporalEntityAttribute { .. }
+        | Resource::TemporalEntityAttributeInstance { .. }
+        | Resource::Subscription { .. }
+        | Resource::ContextSourceRegistration { .. }
+        | Resource::ContextSourceSubscription { .. }
+        | Resource::EntityTypes
+        | Resource::EntityType { .. }
+        | Resource::Attributes
+        | Resource::Attribute { .. }
+        | Resource::EntityMaps
+        | Resource::EntityMap { .. }
+        | Resource::JsonLdContexts
+        | Resource::JsonLdContext { .. }
+        | Resource::TemporalEntityMaps
+        | Resource::Snapshots
+        | Resource::Snapshot { .. }
+        | Resource::SnapshotClone { .. }
+        | Resource::SourceIdentity
+        | Resource::Unrecognised => true,
+    }
+}
+
 /// Derives the mode from the method, given what the request addresses.
-fn classify_mode(method: &Method, resource: &Resource) -> Result<Mode, OperationError> {
-    // Refused rather than classified. `TRACE` echoes the request back with its headers, and by the
-    // time a request reaches the broker Libra has added identity headers of its own; a reflected
-    // response hands those to whoever asked. `CONNECT` asks the proxy to open a tunnel, which
-    // would carry traffic past every layer below this one.
-    if method == Method::TRACE || method == Method::CONNECT {
-        // Cloned because the error owns its method and the caller keeps the request's.
-        return Err(OperationError::MethodNotAllowed { method: method.clone() });
+const fn classify_mode(verb: Verb, resource: &Resource) -> Mode {
+    match verb {
+        Verb::Get | Verb::Head | Verb::Options => Mode::Read,
+        Verb::Put | Verb::Patch | Verb::Delete => Mode::Write,
+        Verb::Post => post_mode(resource),
     }
+}
 
-    if method == Method::GET || method == Method::HEAD || method == Method::OPTIONS {
-        return Ok(Mode::Read);
-    }
+/// The mode of a `POST`, which depends on what it addresses.
+const fn post_mode(resource: &Resource) -> Mode {
+    // The two operations that are reads wearing a write's method. Their filter does not fit in
+    // a URL, which is the only reason they are not `GET`.
+    let reads = match resource {
+        Resource::EntityBatch { action } => action.is_read(),
+        Resource::TemporalBatchQuery => true,
+        // Everything else that arrives as a POST changes state. Listed rather than defaulted:
+        // a read-shaped endpoint added later must be named here, or a policy restricting
+        // writes will catch it and one restricting reads will not.
+        Resource::Entities
+        | Resource::Entity { .. }
+        | Resource::EntityAttributes { .. }
+        | Resource::EntityAttribute { .. }
+        | Resource::TemporalEntities
+        | Resource::TemporalEntity { .. }
+        | Resource::TemporalEntityAttributes { .. }
+        | Resource::TemporalEntityAttribute { .. }
+        | Resource::TemporalEntityAttributeInstance { .. }
+        | Resource::Subscriptions
+        | Resource::Subscription { .. }
+        | Resource::ContextSourceRegistrations
+        | Resource::ContextSourceRegistration { .. }
+        | Resource::ContextSourceSubscriptions
+        | Resource::ContextSourceSubscription { .. }
+        | Resource::EntityTypes
+        | Resource::EntityType { .. }
+        | Resource::Attributes
+        | Resource::Attribute { .. }
+        | Resource::EntityMaps
+        | Resource::EntityMap { .. }
+        | Resource::JsonLdContexts
+        | Resource::JsonLdContext { .. }
+        | Resource::TemporalEntityMaps
+        | Resource::Snapshots
+        | Resource::Snapshot { .. }
+        | Resource::SnapshotClone { .. }
+        | Resource::SourceIdentity
+        | Resource::Unrecognised => false,
+    };
 
-    if method == Method::POST {
-        // The two operations that are reads wearing a write's method. Their filter does not fit in
-        // a URL, which is the only reason they are not `GET`.
-        let reads = match resource {
-            Resource::EntityBatch { action } => action.is_read(),
-            Resource::TemporalBatchQuery => true,
-            // Everything else that arrives as a POST changes state. Listed rather than defaulted:
-            // a read-shaped endpoint added later must be named here, or a policy restricting
-            // writes will catch it and one restricting reads will not.
-            Resource::Entities
-            | Resource::Entity { .. }
-            | Resource::EntityAttributes { .. }
-            | Resource::EntityAttribute { .. }
-            | Resource::TemporalEntities
-            | Resource::TemporalEntity { .. }
-            | Resource::TemporalEntityAttributes { .. }
-            | Resource::TemporalEntityAttribute { .. }
-            | Resource::TemporalEntityAttributeInstance { .. }
-            | Resource::Subscriptions
-            | Resource::Subscription { .. }
-            | Resource::ContextSourceRegistrations
-            | Resource::ContextSourceRegistration { .. }
-            | Resource::ContextSourceSubscriptions
-            | Resource::ContextSourceSubscription { .. }
-            | Resource::EntityTypes
-            | Resource::EntityType { .. }
-            | Resource::Attributes
-            | Resource::Attribute { .. }
-            | Resource::EntityMaps
-            | Resource::EntityMap { .. }
-            | Resource::JsonLdContexts
-            | Resource::JsonLdContext { .. }
-            | Resource::TemporalEntityMaps
-            | Resource::Snapshots
-            | Resource::Snapshot { .. }
-            | Resource::SnapshotClone { .. }
-            | Resource::SourceIdentity
-            | Resource::Unrecognised => false,
-        };
-        return Ok(if reads { Mode::Read } else { Mode::Write });
-    }
-
-    if method == Method::PUT || method == Method::PATCH || method == Method::DELETE {
-        return Ok(Mode::Write);
-    }
-
-    // Cloned for the same reason as above.
-    Err(OperationError::MethodNotAllowed { method: method.clone() })
+    if reads { Mode::Read } else { Mode::Write }
 }
 
 /// Names the resource a path addresses.
@@ -285,6 +422,7 @@ mod tests {
             Operation {
                 resource: Resource::Entities,
                 mode: Mode::Read,
+                verb: Verb::Get,
             },
             "the query string is not part of the path and must not change the resource"
         );
@@ -330,6 +468,7 @@ mod tests {
             Operation {
                 resource: Resource::TemporalBatchQuery,
                 mode: Mode::Read,
+                verb: Verb::Post,
             }
         );
     }
@@ -386,6 +525,89 @@ mod tests {
     }
 
     #[test]
+    fn the_method_is_kept_so_operations_sharing_a_path_stay_apart() {
+        // A create and a purge are both writes to `/entities`; the mode alone cannot tell them apart.
+        let create = classify(&Method::POST, "/ngsi-ld/v1/entities");
+        let purge = classify(&Method::DELETE, "/ngsi-ld/v1/entities?type=Vehicle");
+
+        assert_eq!((create.mode, create.verb), (Mode::Write, Verb::Post));
+        assert_eq!((purge.mode, purge.verb), (Mode::Write, Verb::Delete));
+        assert_ne!(create, purge);
+    }
+
+    #[test]
+    fn a_method_ngsi_ld_defines_no_operation_for_on_a_collection_is_refused() {
+        let mut undefined = vec![
+            (Method::PUT, "/ngsi-ld/v1/entities"),
+            (Method::PATCH, "/ngsi-ld/v1/entities"),
+            (Method::PUT, "/ngsi-ld/v1/temporal/entities"),
+            (Method::PATCH, "/ngsi-ld/v1/temporal/entities"),
+            (Method::DELETE, "/ngsi-ld/v1/temporal/entities?type=Vehicle"),
+        ];
+        for path in [
+            "/ngsi-ld/v1/subscriptions",
+            "/ngsi-ld/v1/csourceRegistrations",
+            "/ngsi-ld/v1/csourceSubscriptions",
+        ] {
+            undefined.extend([(Method::PUT, path), (Method::PATCH, path), (Method::DELETE, path)]);
+        }
+        for path in [
+            "/ngsi-ld/v1/entityOperations/create",
+            "/ngsi-ld/v1/entityOperations/update",
+            "/ngsi-ld/v1/entityOperations/upsert",
+            "/ngsi-ld/v1/entityOperations/delete",
+            "/ngsi-ld/v1/entityOperations/merge",
+            "/ngsi-ld/v1/entityOperations/query",
+            "/ngsi-ld/v1/temporal/entityOperations/query",
+        ] {
+            undefined.extend([
+                (Method::GET, path),
+                (Method::HEAD, path),
+                (Method::OPTIONS, path),
+                (Method::PUT, path),
+                (Method::PATCH, path),
+                (Method::DELETE, path),
+            ]);
+        }
+
+        for (method, path) in undefined {
+            let refused = Operation::classify(&method, path);
+
+            assert!(
+                matches!(refused, Err(OperationError::UndefinedMethod { .. })),
+                "{method} {path} must be refused, got {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_method_ngsi_ld_defines_on_a_collection_is_classified() {
+        for (method, path) in [
+            (Method::GET, "/ngsi-ld/v1/entities"),
+            (Method::HEAD, "/ngsi-ld/v1/entities"),
+            (Method::OPTIONS, "/ngsi-ld/v1/entities"),
+            (Method::POST, "/ngsi-ld/v1/entities"),
+            (Method::DELETE, "/ngsi-ld/v1/entities"),
+            (Method::GET, "/ngsi-ld/v1/temporal/entities"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entities"),
+            (Method::GET, "/ngsi-ld/v1/subscriptions"),
+            (Method::POST, "/ngsi-ld/v1/subscriptions"),
+            (Method::GET, "/ngsi-ld/v1/csourceRegistrations"),
+            (Method::POST, "/ngsi-ld/v1/csourceRegistrations"),
+            (Method::GET, "/ngsi-ld/v1/csourceSubscriptions"),
+            (Method::POST, "/ngsi-ld/v1/csourceSubscriptions"),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/delete"),
+            (Method::POST, "/ngsi-ld/v1/temporal/entityOperations/query"),
+            // A path that names one resource is judged by what it names, whatever the method.
+            (Method::PUT, "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1"),
+            (Method::DELETE, "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Vehicle:1"),
+            (Method::DELETE, "/ngsi-ld/v1/snapshots"),
+        ] {
+            assert!(Operation::classify(&method, path).is_ok_and(|operation| operation.is_some()), "{method} {path}");
+        }
+    }
+
+    #[test]
     fn an_unknown_path_under_the_root_is_named_unrecognised_not_guessed() {
         assert_eq!(classify(&Method::GET, "/ngsi-ld/v1/somethingNew").resource, Resource::Unrecognised);
         assert_eq!(
@@ -413,6 +635,7 @@ mod tests {
             Operation {
                 resource: Resource::SourceIdentity,
                 mode: Mode::Read,
+                verb: Verb::Get,
             }
         );
     }
@@ -433,6 +656,7 @@ mod tests {
                     id: ResourceId::new("urn:s:1")
                 },
                 mode: Mode::Read,
+                verb: Verb::Get,
             }
         );
         assert_eq!(classify(&Method::PATCH, "/ngsi-ld/v1/snapshots/urn:s:1").mode, Mode::Write);
@@ -444,6 +668,7 @@ mod tests {
                     id: ResourceId::new("urn:s:1")
                 },
                 mode: Mode::Write,
+                verb: Verb::Post,
             }
         );
     }

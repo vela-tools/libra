@@ -39,10 +39,10 @@ An error the broker answered with is not a Libra refusal, and Libra does not rew
 | `GatewayTimeout` | 504 | The upstream timeout, context resolution | Retry later. The operator reads the log. |
 | `ServiceUnavailable` | 503 | The in-flight ceiling | Retry with backoff |
 | `InternalError` | 500 | Any layer, on a wiring failure | Report it. It is a defect, not a refusal. |
-| `MethodNotAllowed` | 405 | Nothing in this build | |
+| `MethodNotAllowed` | 405 | Operation classification | Use a method the `Allow` header lists |
 | `TooManyRequests` | 429 | Nothing in this build | |
 
-Every URI is the base `https://libra.velacontext.com/problems/` followed by the name in the first column. `MethodNotAllowed` and `TooManyRequests` are defined for layers that a build adds at the extension point below authorization. The binary this repository builds answers with neither. A method with no NGSI-LD meaning is a `BadRequest` here. Rate limiting is left to an edge proxy, as [known limitations](../security/known-limitations.md) explains.
+Every URI is the base `https://libra.velacontext.com/problems/` followed by the name in the first column. `TooManyRequests` is defined for layers that a build adds at the extension point below authorization, and the binary this repository builds does not answer with it. A method with no NGSI-LD meaning, such as `TRACE`, is a `BadRequest` here. A method NGSI-LD defines no operation for on `/entities`, `/temporal/entities`, `/subscriptions`, `/csourceRegistrations`, `/csourceSubscriptions` or a batch endpoint, such as `PUT /entities` or `DELETE /temporal/entities`, is a `MethodNotAllowed`. Its `Allow` header lists the methods Libra takes there, as clause 6.3.2 of the specification requires. Rate limiting is left to an edge proxy, as [known limitations](../security/known-limitations.md) explains.
 
 The rows refer to the layers of [the request path](../request-path.md), outermost first. Where a type is raised tells which checks the request has already passed.
 

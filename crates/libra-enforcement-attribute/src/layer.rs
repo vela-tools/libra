@@ -1218,6 +1218,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_purge_is_refused_under_either_action_whatever_keep_or_drop_says() {
+        for action in [AttributeAction::Pick, AttributeAction::Omit] {
+            for uri in [
+                "/ngsi-ld/v1/entities?type=Vehicle",
+                "/ngsi-ld/v1/entities?type=Vehicle&keep=speed",
+                "/ngsi-ld/v1/entities?type=Vehicle&keep=location",
+                "/ngsi-ld/v1/entities?type=Vehicle&drop=speed",
+                "/ngsi-ld/v1/entities?type=Vehicle&drop=location",
+            ] {
+                let (status, seen) = refused(Method::DELETE, uri, decision(action, &["location"]), "").await;
+
+                assert_eq!(status, StatusCode::FORBIDDEN, "{action:?} {uri}");
+                assert_eq!(seen.uri(), "", "{action:?} {uri}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_purge_naming_an_entity_map_is_refused_under_an_attribute_restriction() {
+        // A read naming a map is forwarded, because its answer is filtered; a purge's answer has
+        // nothing in it to filter.
+        let mut purge = request(
+            Method::DELETE,
+            "/ngsi-ld/v1/entities?type=Vehicle&keep=speed",
+            Some(decision(AttributeAction::Omit, &["location"])),
+            "",
+        );
+        purge
+            .headers_mut()
+            .insert("NGSILD-EntityMap", http::HeaderValue::from_static("urn:ngsi-ld:EntityMap:1"));
+        let seen = Seen::default();
+
+        let response = run(purge, upstream(&seen, "application/json", ENTITY, false)).await;
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(seen.uri(), "");
+    }
+
+    #[tokio::test]
     async fn an_entity_map_header_is_forwarded_under_an_attribute_restriction() {
         // Paging through an entity map pages through entities the attribute filtering still reaches:
         // every page is an ordinary answer and is filtered as one.

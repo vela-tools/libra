@@ -299,6 +299,7 @@ where
 #[cfg(test)]
 mod tests {
     mod answers;
+    mod purges;
     mod refusals;
     mod stored_context;
     mod stored_entities;

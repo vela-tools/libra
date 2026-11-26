@@ -174,7 +174,9 @@ pub fn all() -> Vec<Route> {
             "6.4.3.3",
             Method::DELETE,
             "/ngsi-ld/v1/entities?type=Vehicle",
-            None,
+            // A purge takes no body. One naming only what the restriction allows is what a caller
+            // sends to have the purge judged as the create that shares its path.
+            Some(json(ENTITY)),
             ENTITIES,
             restricted!(scope: FORBIDDEN, entity_type: FORBIDDEN, time: FORBIDDEN, attribute: FORBIDDEN, aggregation: F),
         ),

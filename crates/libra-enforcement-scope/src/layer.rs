@@ -235,6 +235,7 @@ where
 #[cfg(test)]
 mod tests {
     mod answers;
+    mod purges;
     mod refusals;
     mod stored_entities;
 

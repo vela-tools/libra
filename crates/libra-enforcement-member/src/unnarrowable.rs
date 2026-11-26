@@ -21,14 +21,26 @@ pub enum Unnarrowable {
     /// narrowed.
     #[error("an existing subscription cannot be narrowed")]
     ExistingSubscriptions,
+
+    /// A purge (`DELETE /entities`, NGSI-LD clause 5.6.21) deletes every entity its query string
+    /// selects and answers with none of them, so nothing on the way back could take back an entity
+    /// it should not have reached.
+    ///
+    /// No selection keeps it inside the restriction either. A type selection matches an entity when
+    /// any one of its types matches, and a `scopeQ` when any one of its scopes does (clauses 4.17
+    /// and 4.19), and neither language can say "every". So even a purge naming only allowed types
+    /// and scopes deletes an entity that also carries a forbidden one, which a delete by identifier
+    /// refuses. A batch delete is judged against each entity the broker holds, and stays open.
+    #[error("a purge cannot be narrowed: it could reach entities only partly inside the restriction")]
+    Purge,
 }
 
 /// Refuses the routes a member restriction cannot narrow at all.
 ///
 /// # Errors
 ///
-/// Returns the [`Unnarrowable`] of a context source subscription, an entity map, or an existing
-/// subscription.
+/// Returns the [`Unnarrowable`] of a context source subscription, an entity map, an existing
+/// subscription, or a purge.
 pub const fn refuse_unnarrowable(operation: &Operation) -> Result<(), Unnarrowable> {
     if operation.resource.is_context_source_subscription() {
         return Err(Unnarrowable::ContextSourceSubscription);
@@ -38,8 +50,19 @@ pub const fn refuse_unnarrowable(operation: &Operation) -> Result<(), Unnarrowab
         return Err(Unnarrowable::EntityMap);
     }
 
-    if matches!(EntityTarget::of(operation), EntityTarget::ExistingSubscriptions) {
-        return Err(Unnarrowable::ExistingSubscriptions);
+    match EntityTarget::of(operation) {
+        EntityTarget::ExistingSubscriptions => return Err(Unnarrowable::ExistingSubscriptions),
+        EntityTarget::CollectionPurge => return Err(Unnarrowable::Purge),
+        EntityTarget::SingleEntity
+        | EntityTarget::CollectionQuery
+        | EntityTarget::CollectionWrite
+        | EntityTarget::TemporalCollectionWrite
+        | EntityTarget::BatchQuery
+        | EntityTarget::BatchCreate
+        | EntityTarget::BatchOverwrite
+        | EntityTarget::BatchDelete
+        | EntityTarget::SubscriptionCreate
+        | EntityTarget::Untouched => {}
     }
 
     Ok(())
@@ -80,6 +103,19 @@ mod tests {
             Err(Unnarrowable::ExistingSubscriptions)
         );
         assert_eq!(refuse_unnarrowable(&classify(&Method::POST, "/ngsi-ld/v1/subscriptions")), Ok(()));
+    }
+
+    #[test]
+    fn a_purge_is_refused_and_a_create_and_a_batch_delete_are_not() {
+        for uri in [
+            "/ngsi-ld/v1/entities",
+            "/ngsi-ld/v1/entities?type=Vehicle",
+            "/ngsi-ld/v1/entities?type=Vehicle&scopeQ=/Madrid/A",
+        ] {
+            assert_eq!(refuse_unnarrowable(&classify(&Method::DELETE, uri)), Err(Unnarrowable::Purge), "{uri}");
+        }
+        assert_eq!(refuse_unnarrowable(&classify(&Method::POST, "/ngsi-ld/v1/entities")), Ok(()));
+        assert_eq!(refuse_unnarrowable(&classify(&Method::POST, "/ngsi-ld/v1/entityOperations/delete")), Ok(()));
     }
 
     #[test]

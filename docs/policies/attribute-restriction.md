@@ -53,7 +53,9 @@ The same holds for a linked entity in a join answer. Its attributes are filtered
 
 ## A write naming a forbidden attribute is refused
 
-A create, update or merge whose payload names a forbidden attribute is refused with `403`. A delete or replace of a whole entity carries no attribute names. It is judged by the entity the broker holds, as any write is.
+A create, update or merge whose payload names a forbidden attribute is refused with `403`.
+
+A write that destroys whole entities is refused with `403` under either action, because each entity holds attributes the caller cannot see. That covers a delete or a replace by identifier, a delete of an entity's temporal evolution, a batch delete, a batch upsert that replaces, and a purge (`DELETE /entities`). A purge is refused whatever its `keep` or `drop` list says. `keep` deletes every attribute it does not list and `drop` the ones it lists, so under either action one of them reaches the attributes the restriction keeps from the caller.
 
 ## Worked example
 
@@ -70,3 +72,4 @@ attributes = ["location"]
 | `GET /entities?type=Vehicle&q=speed>50` | forwarded; entities whose `location` is anywhere come back, without their `location` |
 | `POST /entityOperations/query` with a `geoQ` that names no `geoproperty` | `403`: the query is about the default, `location` |
 | `PATCH` with a `location` member | `403` |
+| `DELETE /entities?type=Vehicle&keep=speed` | `403`: a purge deletes what the caller cannot see |

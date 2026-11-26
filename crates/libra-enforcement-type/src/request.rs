@@ -77,6 +77,7 @@ pub async fn enforce(
 
             narrow_selectors(parts, body, restriction, context, "a Subscription object")
         }
+        EntityTarget::CollectionPurge => Err(Unnarrowable::Purge.into()),
         EntityTarget::ExistingSubscriptions => Err(Unnarrowable::ExistingSubscriptions.into()),
         EntityTarget::Untouched => Ok(request),
     }

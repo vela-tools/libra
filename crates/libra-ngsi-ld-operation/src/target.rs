@@ -6,7 +6,7 @@
 //! own members asks this one question and gets the same answer.
 
 use crate::{
-    operation::{Mode, Operation},
+    operation::{Mode, Operation, Verb},
     resource::{BatchAction, Resource},
 };
 
@@ -18,11 +18,16 @@ pub enum EntityTarget {
     /// A read of `/entities` or `/temporal/entities` (clauses 5.7.2 and 5.7.4): a filter in the
     /// query string on the way in, a list of entities on the way out.
     CollectionQuery,
-    /// A write to `/entities` (clauses 5.6.1 and 5.6.21): the entity it creates is in the body, and
-    /// a create never overwrites a stored entity.
+    /// `POST /entities` (clause 5.6.1): the entity it creates is in the body, and a create never
+    /// overwrites a stored entity.
     CollectionWrite,
-    /// A write to `/temporal/entities` (clause 5.6.11): the entity is in the body, and the write
-    /// adds to the stored temporal evolution of an entity of the same identifier if there is one.
+    /// `DELETE /entities` (clause 5.6.21): the entities it deletes are selected by its query string,
+    /// it takes no body, and its answer carries no entity.
+    ///
+    /// Nothing comes back that could be judged, so whatever the query string selects is deleted.
+    CollectionPurge,
+    /// `POST /temporal/entities` (clause 5.6.11): the entity is in the body, and the write adds to
+    /// the stored temporal evolution of an entity of the same identifier if there is one.
     TemporalCollectionWrite,
     /// `/entityOperations/query` or `/temporal/entityOperations/query`: the filter is a `Query`
     /// body, and the answer is a list of entities.
@@ -63,7 +68,15 @@ impl EntityTarget {
                 Mode::Read | Mode::Write,
             ) => Self::SingleEntity,
             (Resource::Entities | Resource::TemporalEntities, Mode::Read) => Self::CollectionQuery,
-            (Resource::Entities, Mode::Write) => Self::CollectionWrite,
+            // Two operations share this path and both write, so the method is what tells them apart.
+            (Resource::Entities, Mode::Write) => match operation.verb {
+                Verb::Post => Self::CollectionWrite,
+                // Classification lets no other write through: NGSI-LD defines no `PUT` or `PATCH`
+                // on the collection. The rest are listed only so that they too are treated as a
+                // purge is, and never judged by a body.
+                Verb::Delete | Verb::Put | Verb::Patch | Verb::Get | Verb::Head | Verb::Options => Self::CollectionPurge,
+            },
+            // Classification lets only a `POST` write here.
             (Resource::TemporalEntities, Mode::Write) => Self::TemporalCollectionWrite,
             (Resource::EntityBatch { action }, Mode::Read | Mode::Write) => match action {
                 BatchAction::Query => Self::BatchQuery,
@@ -108,7 +121,10 @@ impl EntityTarget {
 
 #[cfg(test)]
 mod tests {
-    use crate::{operation::Operation, target::EntityTarget};
+    use crate::{
+        operation::{Mode, Operation},
+        target::EntityTarget,
+    };
     use http::Method;
     use pretty_assertions::assert_eq;
 
@@ -137,6 +153,77 @@ mod tests {
         assert_eq!(target(&Method::GET, "/ngsi-ld/v1/temporal/entities"), EntityTarget::CollectionQuery);
         assert_eq!(target(&Method::POST, "/ngsi-ld/v1/entities"), EntityTarget::CollectionWrite);
         assert_eq!(target(&Method::POST, "/ngsi-ld/v1/temporal/entities"), EntityTarget::TemporalCollectionWrite);
+    }
+
+    #[test]
+    fn a_purge_is_told_apart_from_a_create_by_its_method() {
+        // Both are writes to the same path. The create names its entity in the body; the purge
+        // selects with its query string and has no body to name anything in.
+        assert_eq!(target(&Method::POST, "/ngsi-ld/v1/entities"), EntityTarget::CollectionWrite);
+        assert_eq!(target(&Method::DELETE, "/ngsi-ld/v1/entities"), EntityTarget::CollectionPurge);
+        assert_eq!(
+            target(&Method::DELETE, "/ngsi-ld/v1/entities?type=Vehicle&scopeQ=/Madrid"),
+            EntityTarget::CollectionPurge
+        );
+    }
+
+    #[test]
+    fn on_a_collection_only_a_post_writes_by_its_body() {
+        // The targets for these collections are judged by the body, except the purge, and several of
+        // them do not look at the method. That holds only while classification lets no other write
+        // through, so every method is tried on every collection whose operation the method chooses.
+        let collections = [
+            "/ngsi-ld/v1/entities",
+            "/ngsi-ld/v1/temporal/entities",
+            "/ngsi-ld/v1/subscriptions",
+            "/ngsi-ld/v1/csourceRegistrations",
+            "/ngsi-ld/v1/csourceSubscriptions",
+            "/ngsi-ld/v1/entityOperations/create",
+            "/ngsi-ld/v1/entityOperations/upsert",
+            "/ngsi-ld/v1/entityOperations/update",
+            "/ngsi-ld/v1/entityOperations/delete",
+            "/ngsi-ld/v1/entityOperations/merge",
+            "/ngsi-ld/v1/entityOperations/query",
+            "/ngsi-ld/v1/temporal/entityOperations/query",
+        ];
+        let methods = [
+            Method::GET,
+            Method::HEAD,
+            Method::OPTIONS,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ];
+
+        for path in collections {
+            for method in &methods {
+                let Ok(Some(operation)) = Operation::classify(method, path) else {
+                    continue;
+                };
+                let target = EntityTarget::of(&operation);
+                let judged_by_body = matches!(
+                    target,
+                    EntityTarget::CollectionWrite
+                        | EntityTarget::TemporalCollectionWrite
+                        | EntityTarget::BatchQuery
+                        | EntityTarget::BatchCreate
+                        | EntityTarget::BatchOverwrite
+                        | EntityTarget::BatchDelete
+                        | EntityTarget::SubscriptionCreate
+                );
+
+                assert!(!judged_by_body || *method == Method::POST, "{method} {path} would be judged by its body");
+                if operation.mode == Mode::Write && *method != Method::POST {
+                    assert_eq!((path, target), ("/ngsi-ld/v1/entities", EntityTarget::CollectionPurge), "{method} {path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_purge_answers_with_no_entities_to_judge() {
+        assert!(!EntityTarget::CollectionPurge.answers_with_entities());
     }
 
     #[test]

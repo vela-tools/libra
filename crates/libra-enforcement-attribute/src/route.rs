@@ -68,7 +68,10 @@ pub(crate) fn refuse_route(method: &Method, operation: &Operation, parameters: &
 
     match EntityTarget::of(operation) {
         EntityTarget::ExistingSubscriptions => return Err(FilterError::SubscriptionsRefused),
-        EntityTarget::BatchDelete => return whole_entity(action),
+        // A purge deletes whole entities unless `keep` or `drop` asks it to delete only some of their
+        // attributes, and either list names attributes the caller may not see, or leaves them out
+        // to be deleted, as the restriction's action makes it. It is refused whatever the lists say.
+        EntityTarget::BatchDelete | EntityTarget::CollectionPurge => return whole_entity(action),
         EntityTarget::SingleEntity
         | EntityTarget::CollectionQuery
         | EntityTarget::CollectionWrite
@@ -134,10 +137,14 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     fn judged(method: &Method, uri: &str) -> Result<(), FilterError> {
+        judged_under(method, uri, AttributeAction::Omit)
+    }
+
+    fn judged_under(method: &Method, uri: &str, action: AttributeAction) -> Result<(), FilterError> {
         let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
         let operation = Operation::classify(method, path).unwrap().unwrap();
 
-        refuse_route(method, &operation, &QueryParameters::parse(query).unwrap(), AttributeAction::Omit)
+        refuse_route(method, &operation, &QueryParameters::parse(query).unwrap(), action)
     }
 
     #[test]
@@ -179,9 +186,31 @@ mod tests {
             (Method::POST, "/ngsi-ld/v1/entityOperations/delete"),
             (Method::DELETE, "/ngsi-ld/v1/temporal/entities/urn:e:1"),
             (Method::DELETE, "/ngsi-ld/v1/entities?type=Vehicle"),
-            (Method::DELETE, "/ngsi-ld/v1/temporal/entities?type=Vehicle"),
         ] {
             assert_eq!(judged(&method, uri), Err(FilterError::WholeEntityRefused), "{method} {uri}");
+        }
+        // NGSI-LD defines no purge of the temporal collection, so it never reaches this layer.
+        assert!(Operation::classify(&Method::DELETE, "/ngsi-ld/v1/temporal/entities").is_err());
+    }
+
+    #[test]
+    fn a_purge_is_refused_whatever_keep_or_drop_says() {
+        // `keep` deletes every attribute it does not list, and `drop` the ones it lists; under either
+        // action one of the two reaches attributes the caller may not see.
+        for action in [AttributeAction::Pick, AttributeAction::Omit] {
+            for uri in [
+                "/ngsi-ld/v1/entities?type=Vehicle",
+                "/ngsi-ld/v1/entities?type=Vehicle&keep=speed",
+                "/ngsi-ld/v1/entities?type=Vehicle&keep=location",
+                "/ngsi-ld/v1/entities?type=Vehicle&drop=speed",
+                "/ngsi-ld/v1/entities?type=Vehicle&drop=location",
+            ] {
+                assert_eq!(
+                    judged_under(&Method::DELETE, uri, action),
+                    Err(FilterError::WholeEntityRefused),
+                    "{action:?} {uri}"
+                );
+            }
         }
     }
 
