@@ -31,6 +31,15 @@ pub fn allows(allowed: &[ScopePattern], scope: &ScopePattern) -> bool {
     allowed.iter().any(|pattern| scope_matches(pattern, scope))
 }
 
+/// Whether the allowed patterns cover a scope the broker stored or answered with, as written.
+///
+/// Such a scope is the broker's data, not the caller's input, so one outside the scope syntax is a
+/// scope no restriction covers. That is the reading that can never be broader than the broker's.
+#[must_use]
+pub fn allows_stored(allowed: &[ScopePattern], scope: &str) -> bool {
+    ScopePattern::new(scope).is_ok_and(|scope| allows(allowed, &scope))
+}
+
 /// The scopes an entity document declares, if it declares any.
 ///
 /// Three spellings are legal NGSI-LD and all three are read: a bare string, an array of strings,
@@ -44,6 +53,18 @@ pub fn allows(allowed: &[ScopePattern], scope: &ScopePattern) -> bool {
 /// [`ScopeError::MalformedScope`] for a scope that is not a usable path. A `scope` member named
 /// twice is unreadable too: the broker may read either occurrence.
 pub fn scopes_of(entity: &Value, at: &Location) -> Result<Option<Vec<ScopePattern>>, ScopeError> {
+    let Some(scopes) = written_scopes(entity, at)? else {
+        return Ok(None);
+    };
+
+    scopes.into_iter().map(to_pattern).collect::<Result<_, _>>().map(Some)
+}
+
+/// The scopes an entity document declares, as written, if it declares any.
+///
+/// Read in every form [`scopes_of`] reads, and with the same refusals, but without judging whether
+/// each scope is a usable path.
+fn written_scopes<'entity>(entity: &'entity Value, at: &Location) -> Result<Option<Vec<&'entity str>>, ScopeError> {
     let Some(members) = entity.as_object() else {
         return Ok(None);
     };
@@ -62,10 +83,10 @@ pub fn scopes_of(entity: &Value, at: &Location) -> Result<Option<Vec<ScopePatter
 /// Reads a `scope` member in any of the forms NGSI-LD allows.
 ///
 /// Every refusal clones `at`, because the error owns the place and the caller keeps its own.
-fn read_scopes(member: &Value, at: &Location) -> Result<Option<Vec<ScopePattern>>, ScopeError> {
+fn read_scopes<'member>(member: &'member Value, at: &Location) -> Result<Option<Vec<&'member str>>, ScopeError> {
     match member {
         Value::Null => Ok(None),
-        Value::String(scope) => Ok(Some(vec![to_pattern(scope)?])),
+        Value::String(scope) => Ok(Some(vec![scope.as_str()])),
         Value::Array(items) => {
             let mut scopes = Vec::with_capacity(items.len());
 
@@ -73,7 +94,7 @@ fn read_scopes(member: &Value, at: &Location) -> Result<Option<Vec<ScopePattern>
                 let Value::String(scope) = item else {
                     return Err(ScopeError::UnreadableScope { at: at.clone() });
                 };
-                scopes.push(to_pattern(scope)?);
+                scopes.push(scope.as_str());
             }
 
             // An empty array declares no scope. Saying so here means one answer to "has this
@@ -155,15 +176,15 @@ pub fn check_entity(entity: &Value, restriction: &ScopeRestriction, on_write: Me
 /// The answer is the broker's, so a refusal names only the identifier the caller addressed: its
 /// stored scopes are what the restriction keeps from this caller. An identifier the broker does not
 /// hold is refused exactly as one outside the allowed scopes, so the refusal does not say which
-/// identifiers exist.
+/// identifiers exist. A stored scope outside the scope syntax, or a `scope` member in a shape Libra
+/// cannot read, is a scope the restriction does not cover (see [`allows_stored`]).
 ///
 /// # Errors
 ///
 /// Returns [`ScopeError::Withheld`] for an identifier the broker does not hold, an unscoped entity
 /// that may not be touched, or one none of whose scopes the restriction covers,
 /// [`ScopeError::OutsideScopesOnWrite`] for a write to an entity only some of whose scopes it covers,
-/// [`ScopeError::Unenforceable`] for any other failed pre-flight, and the errors [`scopes_of`]
-/// returns.
+/// and [`ScopeError::Unenforceable`] for any other failed pre-flight.
 pub fn check_existing(answer: Result<Value, PreflightError>, restriction: &ScopeRestriction, mode: Mode, id: &ResourceId) -> Result<(), ScopeError> {
     // Cloned because the error owns the identifier and the request keeps its own.
     let withheld = || ScopeError::Withheld { id: id.clone() };
@@ -174,21 +195,26 @@ pub fn check_existing(answer: Result<Value, PreflightError>, restriction: &Scope
     // Cloned because the place owns the identifier and the request keeps its own.
     let at = Location::Stored { id: id.clone() };
 
-    let Some(scopes) = scopes_of(&entity, &at)? else {
-        if matches!(mode, Mode::Write) && restriction.scope_on_write == MemberOnWrite::Optional {
-            return Ok(());
-        }
+    // How many of the entity's scopes the restriction covers, of how many it carries.
+    let (covered, carried) = match written_scopes(&entity, &at) {
+        Ok(Some(scopes)) => (scopes.iter().filter(|scope| allows_stored(&restriction.allowed, scope)).count(), scopes.len()),
+        Ok(None) => {
+            if matches!(mode, Mode::Write) && restriction.scope_on_write == MemberOnWrite::Optional {
+                return Ok(());
+            }
 
-        return Err(withheld());
+            return Err(withheld());
+        }
+        // A `scope` member Libra cannot read: the entity is not unscoped, and nothing in it is shown
+        // to be covered.
+        Err(_) => (0, 1),
     };
 
-    let covered = |scope: &ScopePattern| allows(&restriction.allowed, scope);
-
     match mode {
-        Mode::Read if scopes.iter().any(covered) => Ok(()),
-        Mode::Write if scopes.iter().all(covered) => Ok(()),
+        Mode::Read if covered > 0 => Ok(()),
+        Mode::Write if covered == carried => Ok(()),
         // Cloned because the error owns the identifier and the request keeps its own.
-        Mode::Write if scopes.iter().any(covered) => Err(ScopeError::OutsideScopesOnWrite { id: id.clone() }),
+        Mode::Write if covered > 0 => Err(ScopeError::OutsideScopesOnWrite { id: id.clone() }),
         Mode::Read | Mode::Write => Err(withheld()),
     }
 }
@@ -559,6 +585,67 @@ mod tests {
             document.compact_print().to_string(),
             r#"{"type":"Query","scopeQ":"/Madrid/Gardens/#","q":"speed>40"}"#
         );
+    }
+
+    #[test]
+    fn a_stored_scope_outside_the_syntax_is_covered_by_no_pattern() {
+        // A scope without its leading `/`, a level outside the grammar, the NGSI-LD Null and a value
+        // that is not a scope at all: no pattern covers any of them, `/#` included.
+        let restriction = restriction(&["/#"], MemberOnWrite::Optional);
+        let id = ResourceId::new("urn:e:1");
+
+        for stored in [
+            json!("Secret/Vault"),
+            json!("/Secret/A.B"),
+            json!("urn:ngsi-ld:null"),
+            json!(42),
+            json!(["/Madrid/A", 42]),
+        ] {
+            let entity = json!({ "id": "urn:e:1", "type": "Sensor", "scope": stored });
+
+            for mode in [Mode::Read, Mode::Write] {
+                // Cloned because each mode judges its own answer.
+                let refused = check_existing(Ok(entity.clone()), &restriction, mode, &id);
+
+                assert_eq!(refused, Err(ScopeError::Withheld { id: id.clone() }), "{mode:?} of {entity}");
+            }
+        }
+
+        let partly = json!({ "id": "urn:e:1", "type": "Sensor", "scope": ["/Madrid/A", "Madrid/B"] });
+        assert_eq!(check_existing(Ok(partly.clone()), &restriction, Mode::Read, &id), Ok(()));
+        assert_eq!(
+            check_existing(Ok(partly), &restriction, Mode::Write, &id),
+            Err(ScopeError::OutsideScopesOnWrite { id: id.clone() })
+        );
+    }
+
+    #[test]
+    fn a_comma_disjunction_in_a_query_body_is_judged_side_by_side() {
+        // Clause 4.19 reads `,` as the disjunction, so `/Madrid/A,/Secret/#` is two scopes, and
+        // the second is outside the restriction.
+        let allowed = restriction(&["/Madrid/#"], MemberOnWrite::Required).allowed;
+        let mut reaching_out = json!({ "type": "Subscription", "scopeQ": "/Madrid/A,/Secret/#" });
+        let mut inside = json!({ "type": "Query", "scopeQ": "/Madrid/A,/Madrid/B" });
+
+        assert_eq!(narrow_query_document(&mut reaching_out, &allowed), Ok(Narrowing::Narrowed));
+        assert_eq!(scope_filter(&reaching_out), Some("/Madrid/A"));
+
+        // Inside the restriction as written, and still written back in the one spelling it is
+        // rendered in.
+        assert_eq!(narrow_query_document(&mut inside, &allowed), Ok(Narrowing::Narrowed));
+        assert_eq!(scope_filter(&inside), Some("/Madrid/A|/Madrid/B"));
+    }
+
+    #[test]
+    fn an_entity_scope_holding_a_scope_q_operator_is_refused() {
+        for scope in ["/Madrid/A,/Secret/B", "/Madrid/A|/Secret/B", "/Madrid/A;/Secret/B", "/Madrid/A%2C"] {
+            let entity = json!({ "scope": scope });
+
+            assert!(
+                matches!(scopes_of(&entity, &Location::Payload), Err(ScopeError::MalformedScope { .. })),
+                "{scope:?} must be refused"
+            );
+        }
     }
 
     #[test]

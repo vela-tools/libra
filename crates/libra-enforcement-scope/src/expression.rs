@@ -1,8 +1,9 @@
 //! The `scopeQ` grammar, parsed rather than split.
 //!
-//! `scopeQ` is a boolean expression over scope paths, not a list: `;` is conjunction, `|` is
-//! disjunction, `;` binds tighter, and parentheses group, the same shape as `q`, which
-//! `libra-ngsi-ld-query`'s parser handles and which this one is modelled on.
+//! `scopeQ` is a boolean expression over scope paths, not a list: `;` is conjunction, `|` and `,`
+//! are both disjunction (ETSI GS CIM 009 v1.9.1 clause 4.19, `orOp = %x7C / %x2C`), `;` binds
+//! tighter, and parentheses group, the same shape as `q`, which `libra-ngsi-ld-query`'s parser
+//! handles and which this one is modelled on.
 //!
 //! Splitting the value on `[',', ';']` and re-joining the pieces with `,` would silently turn every
 //! conjunction into a disjunction: a caller asking for entities in `/Madrid/Gardens` **and**
@@ -19,10 +20,15 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// Characters that end a scope path.
 ///
-/// Whitespace is included because a scope segment cannot contain any: stopping there turns
-/// `/A /B` into a scope followed by input that is not a connective, which is a parse failure
-/// rather than a scope nobody could ever have meant.
-const SCOPE_TERMINATORS: [char; 8] = [';', '|', '(', ')', ' ', '\t', '\r', '\n'];
+/// Every operator of the grammar is one, `,` included: a broker splits the expression on each of
+/// them, so a scope read here past one would be a scope the broker never applies, followed by one
+/// nobody judged. Whitespace is included because a scope segment cannot contain any: stopping
+/// there turns `/A /B` into a scope followed by input that is not a connective, which is a parse
+/// failure rather than a scope nobody could ever have meant.
+const SCOPE_TERMINATORS: [char; 9] = [';', '|', ',', '(', ')', ' ', '\t', '\r', '\n'];
+
+/// The two spellings of the disjunction (clause 4.19 `orOp`).
+const OR_OPERATORS: [char; 2] = ['|', ','];
 
 /// A parsed `scopeQ` expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +37,7 @@ pub enum ScopeExpression {
     Scope(ScopePattern),
     /// `;`: both sides must hold.
     And(Box<ScopeExpression>, Box<ScopeExpression>),
-    /// `|`: either side may hold.
+    /// `|` or `,`: either side may hold.
     Or(Box<ScopeExpression>, Box<ScopeExpression>),
 }
 
@@ -148,7 +154,9 @@ impl Display for ScopeExpression {
     /// Bracketed where precedence requires it, so what is written out parses back to the same
     /// tree. Narrowing a leaf of a conjunction into a disjunction is exactly the case that needs
     /// this: `/Madrid/#;/X` narrowed on the left becomes `(/Madrid/A|/Madrid/B);/X`, and without
-    /// the brackets it would mean something else entirely.
+    /// the brackets it would mean something else entirely. A disjunction is always written `|`,
+    /// whichever of its two spellings the caller used, and a scope holds no operator, so every
+    /// scope written out is one scope to the broker too.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Scope(scope) => formatter.write_str(scope.as_str()),
@@ -183,11 +191,11 @@ impl<'source> Parser<'source> {
         Self { source, offset: 0 }
     }
 
-    /// `disjunction := conjunction ( "|" conjunction )*`
+    /// `disjunction := conjunction ( ( "|" / "," ) conjunction )*`
     fn parse_disjunction(&mut self) -> Result<ScopeExpression, ScopeError> {
         let mut left = self.parse_conjunction()?;
 
-        while self.eat('|') {
+        while OR_OPERATORS.into_iter().any(|operator| self.eat(operator)) {
             let right = self.parse_conjunction()?;
             left = ScopeExpression::Or(Box::new(left), Box::new(right));
         }
@@ -417,6 +425,88 @@ mod tests {
     #[test]
     fn every_scope_in_the_expression_is_reachable() {
         assert_eq!(parse("/A;(/B|/C)").scopes(), vec![&pattern("/A"), &pattern("/B"), &pattern("/C")]);
+    }
+
+    #[test]
+    fn a_comma_is_a_disjunction_as_a_bar_is() {
+        // Clause 4.19: `orOp = %x7C / %x2C`. Read as one scope, `/Madrid/A,/#` lies inside
+        // `/Madrid/#`; the broker reads `/Madrid/A` or `/#`.
+        assert_eq!(parse("/Madrid/A,/#"), parse("/Madrid/A|/#"));
+        assert_eq!(parse("/Madrid/A,/#").scopes(), vec![&pattern("/Madrid/A"), &pattern("/#")]);
+        assert_eq!(parse("/A,/B|/C"), parse("/A|/B|/C"));
+    }
+
+    #[test]
+    fn a_comma_binds_as_loosely_as_a_bar() {
+        assert_eq!(
+            parse("/A;/B,/C"),
+            ScopeExpression::Or(
+                Box::new(ScopeExpression::And(Box::new(parse("/A")), Box::new(parse("/B")))),
+                Box::new(parse("/C")),
+            )
+        );
+        assert_eq!(parse("(/A;/B),/C"), parse("(/A;/B)|/C"));
+        assert_eq!(parse("/A;(/B,/C)"), parse("/A;(/B|/C)"));
+    }
+
+    #[test]
+    fn a_comma_disjunction_is_written_back_with_a_bar() {
+        // Both spellings mean the same, so the rendering keeps one; every scope in it is one scope
+        // to the broker.
+        for (source, rendered) in [
+            ("/A,/B", "/A|/B"),
+            ("/A,/B|/C", "/A|/B|/C"),
+            ("/A|/B,/C", "/A|/B|/C"),
+            ("/Madrid/+,/Berlin/#", "/Madrid/+|/Berlin/#"),
+        ] {
+            assert_eq!(parse(source).to_string(), rendered, "{source}");
+            assert_eq!(parse(rendered), parse(source), "{rendered} must read back as {source}");
+        }
+    }
+
+    #[test]
+    fn a_comma_disjunction_is_judged_side_by_side() {
+        // The side the restriction covers is kept, a broader side is narrowed, and a side outside
+        // it is dropped: never one scope that happens to start inside the restriction.
+        assert_eq!(narrowed("/Madrid/A,/#", &["/Madrid/#"]), "/Madrid/A|/Madrid/#");
+        assert_eq!(narrowed("/Madrid/A,/Secret/#", &["/Madrid/#"]), "/Madrid/A");
+        assert_eq!(narrowed("/Secret/#,/Madrid/A", &["/Madrid/#"]), "/Madrid/A");
+        assert_eq!(narrowed("/Madrid/A,/Madrid/B", &["/Madrid/#"]), "/Madrid/A|/Madrid/B");
+        assert_eq!(
+            parse("/Secret/#,/Berlin/#").narrow(&patterns(&["/Madrid/#"])),
+            Err(ScopeError::ScopeDenied { scope: pattern("/Secret/#") })
+        );
+        assert_eq!(
+            parse("(/Madrid/A;/Secret/B),/Berlin/C").narrow(&patterns(&["/Madrid/#"])),
+            Err(ScopeError::ScopeDenied { scope: pattern("/Secret/B") })
+        );
+    }
+
+    #[test]
+    fn a_comma_out_of_place_is_refused() {
+        for source in [",", "/A,", ",/A", "/A,,/B", "/A,;/B", "(/A,)", "/A, /B", "/A ,/B"] {
+            assert!(ScopeExpression::parse(source).is_err(), "{source:?} must not parse");
+        }
+    }
+
+    #[test]
+    fn a_scope_outside_the_scope_grammar_is_refused_rather_than_read_as_text() {
+        // A percent sign, a wildcard inside a level, and other characters outside the scope grammar:
+        // each is refused as a malformed scope rather than read as text.
+        for source in [
+            "/Madrid/A%2C/%23",
+            "/Madrid/A%7C/Secret",
+            "/Madrid/A.B",
+            "/Madrid/A#",
+            "/Madrid/A+",
+            "/Madrid/A:B",
+            "/Madrid/A!B",
+        ] {
+            assert!(
+                matches!(ScopeExpression::parse(source), Err(ScopeError::MalformedScope { .. })),
+                "{source:?} must be refused as a malformed scope"
+            );
+        }
     }
 
     #[test]

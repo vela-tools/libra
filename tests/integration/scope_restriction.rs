@@ -13,7 +13,7 @@ use libra_test_harness::{
     stack::Endpoints,
 };
 use reqwest::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The tenant these entities live in.
 const TENANT: &str = "gardens";
@@ -38,14 +38,19 @@ allowed = ["/Madrid/Gardens/#"]
 
 /// Seeds an entity carrying `scope`, and reports its identifier.
 fn seed_scoped(stack: &Endpoints, scope: &str) -> String {
-    let id = unique_id("Garden");
+    seed_typed(stack, "Garden", scope)
+}
+
+/// Seeds an entity of `kind` carrying `scope`, and reports its identifier.
+fn seed_typed(stack: &Endpoints, kind: &str, scope: &str) -> String {
+    let id = unique_id(kind);
     create(
         stack,
         Some(TENANT),
         &json!({
             "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
             "id": id,
-            "type": "Garden",
+            "type": kind,
             "scope": scope,
             "name": { "type": "Property", "value": "seeded" }
         }),
@@ -84,6 +89,26 @@ fn an_entity_outside_the_allowed_scope_is_refused() {
         .expect("the proxy should answer");
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND, "the entity is outside every scope the policy allows");
+}
+
+#[test]
+fn an_entity_stored_in_a_scope_outside_the_syntax_is_answered_as_absent() {
+    // A scope without its leading `/` is outside the scope syntax, so no pattern covers it, and the
+    // entity is answered as an absent identifier is.
+    let stack = require_stack!();
+    let id = seed_scoped(&stack, "Madrid/Gardens/Retiro");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
+
+    let response = proxy
+        .get(&format!("/ngsi-ld/v1/entities/{id}"))
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let answer = response.text().unwrap_or_default();
+    assert!(!answer.contains("Retiro"), "a withheld entity is answered as an absent one: {answer}");
 }
 
 #[test]
@@ -133,4 +158,42 @@ fn a_query_naming_no_scope_at_all_is_narrowed_rather_than_refused() {
         .expect("the proxy should answer");
 
     assert_eq!(response.status(), StatusCode::OK, "{}", response.text().unwrap_or_default());
+}
+
+#[test]
+fn a_comma_disjunction_in_a_query_reaches_nothing_outside_the_allowed_scope() {
+    // A comma is the disjunction of NGSI-LD clause 4.19 as `|` is, and the broker splits on it, so
+    // this filter names a scope outside the restriction. It is narrowed to the side inside it: the
+    // broker neither returns nor counts the entity in the other.
+    let stack = require_stack!();
+    let kind = format!("CommaGarden{}", unique_id("Kind").rsplit(':').next().unwrap_or_default().replace('-', ""));
+    let inside = seed_typed(&stack, &kind, "/Madrid/Gardens/Retiro");
+    seed_typed(&stack, &kind, "/Barcelona/Port");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
+
+    let response = proxy
+        .get(&format!(
+            "/ngsi-ld/v1/entities?type={kind}&count=true&scopeQ=/Madrid/Gardens/Retiro,/Barcelona/%23"
+        ))
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let count = response
+        .headers()
+        .get("NGSILD-Results-Count")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let answer: Value = response.json().expect("the answer should be JSON");
+    let ids: Vec<&str> = answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entity| entity.get("id")?.as_str())
+        .collect();
+
+    assert_eq!(ids, [inside.as_str()]);
+    assert_eq!(count.as_deref(), Some("1"), "the broker counted an entity outside the allowed scope");
 }

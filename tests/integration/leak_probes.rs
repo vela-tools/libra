@@ -238,6 +238,27 @@ fn a_subscription_scope_is_narrowed_to_the_restriction() {
     }
 }
 
+/// The same, for a disjunction spelled with a comma, which clause 4.19 allows as `|` is and which the
+/// broker splits on. Read as one scope, each of these lies inside `/Madrid/Gardens/#`; the broker
+/// reads a second scope that does not.
+#[test]
+fn a_comma_disjunction_in_a_subscription_scope_is_narrowed_to_the_restriction() {
+    let stack = require_stack!();
+    let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
+    let proxy = madrid_subscriber(&stack, &origin);
+
+    for asked in ["/Madrid/Gardens/A,/#", "/Madrid/Gardens/A,/Secret/#", "/Madrid/Gardens/A,/Madrid/#"] {
+        let status = subscribe(&proxy, Some(asked));
+        let scopes = forwarded_scopes(&origin, status);
+
+        assert!(!scopes.is_empty(), "{asked}: the forwarded scopeQ names no scope");
+        assert!(
+            scopes.iter().all(|scope| scope.starts_with("/Madrid/Gardens/")),
+            "{asked}: every forwarded scope must lie inside /Madrid/Gardens/#: {scopes:?}"
+        );
+    }
+}
+
 /// A subscription asking only for scopes outside the restriction is refused rather than forwarded
 /// with the restriction added beside them.
 #[test]

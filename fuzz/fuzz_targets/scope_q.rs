@@ -5,6 +5,10 @@
 //!
 //! An accepted expression holds no control character: no production of the grammar admits one.
 //!
+//! No scope of an accepted expression holds an operator (`,`, `|`, `;`, `(` or `)`): a broker splits
+//! the expression on every one of them, so a scope holding one would be judged here as one scope and
+//! applied there as several.
+//!
 //! The tree may regroup on the way: `;` and `|` are each associative, so `a|(b|c)` is written
 //! `a|b|c` and read back as `(a|b)|c`, which is the same expression. The text may not change.
 #![no_main]
@@ -24,5 +28,7 @@ fuzz_target!(|source: &str| {
     let reread = ScopeExpression::parse(&rendered).map(|reread| reread.to_string());
     assert_eq!(reread.as_deref(), Ok(rendered.as_str()), "{source:?}");
 
-    let _ = expression.scopes();
+    for scope in expression.scopes() {
+        assert!(!scope.as_str().contains([',', '|', ';', '(', ')']), "{source:?}: {scope}");
+    }
 });

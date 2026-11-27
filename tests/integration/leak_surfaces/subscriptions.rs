@@ -91,6 +91,21 @@ attributes = ["brand"]
 /// broker never delivers notifications for entities outside the scope restriction.
 #[test]
 fn a_restricted_caller_cannot_subscribe_past_a_scope_restriction() {
+    assert_notified_only_inside_the_scope_restriction(None);
+}
+
+/// A comma is the disjunction of NGSI-LD clause 4.19 as `|` is, and the broker splits on it, so this
+/// subscription names two scopes and the second lies outside the restriction. It is narrowed to the
+/// first, and the broker never notifies on the second.
+#[test]
+fn a_comma_disjunction_cannot_subscribe_past_a_scope_restriction() {
+    assert_notified_only_inside_the_scope_restriction(Some("/Madrid/Gardens/Retiro,/Barcelona/#"));
+}
+
+/// Creates a Garden subscription carrying `scope_q` under a `/Madrid/Gardens/#` restriction, then
+/// writes a Garden outside the restriction and one inside it straight to the broker, and asserts
+/// that only the second is notified.
+fn assert_notified_only_inside_the_scope_restriction(scope_q: Option<&str>) {
     let stack = require_stack!();
     let tenant = unique_tenant("sub-scope");
     let sink = NotificationSink::start();
@@ -116,10 +131,14 @@ allowed = ["/Madrid/Gardens/#"]
     );
 
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
-    let sub_response = subscribe(&proxy, &tenant, &token("writer"), "Garden", &sink.endpoint_uri());
+    let mut asked = subscription("Garden", &sink.endpoint_uri());
+    if let Some(scope_q) = scope_q {
+        asked["scopeQ"] = json!(scope_q);
+    }
+    let sub_response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
     assert!(
         sub_response.status().is_success(),
-        "subscription creation failed with status: {}",
+        "{scope_q:?}: subscription creation failed with status: {}",
         sub_response.status()
     );
 
@@ -166,7 +185,12 @@ allowed = ["/Madrid/Gardens/#"]
 }
 
 fn subscribe(proxy: &Proxy, tenant: &str, token: &str, entity_type: &str, endpoint_uri: &str) -> Response {
-    let subscription = json!({
+    post_subscription(proxy, tenant, token, &subscription(entity_type, endpoint_uri))
+}
+
+/// A subscription to `entity_type`, notifying `endpoint_uri`.
+fn subscription(entity_type: &str, endpoint_uri: &str) -> Value {
+    json!({
         "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
         "id": unique_id("Subscription"),
         "type": "Subscription",
@@ -177,14 +201,17 @@ fn subscribe(proxy: &Proxy, tenant: &str, token: &str, entity_type: &str, endpoi
                 "accept": "application/json"
             }
         }
-    });
+    })
+}
 
+/// Creates `subscription` through `proxy`.
+fn post_subscription(proxy: &Proxy, tenant: &str, token: &str, subscription: &Value) -> Response {
     proxy
         .post("/ngsi-ld/v1/subscriptions")
         .header("NGSILD-Tenant", tenant)
         .header("Content-Type", "application/ld+json")
         .bearer_auth(token)
-        .json(&subscription)
+        .json(subscription)
         .send()
         .expect("the proxy should answer")
 }

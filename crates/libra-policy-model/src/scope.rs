@@ -12,7 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 /// A scope pattern, in the syntax `scopeQ` uses.
 ///
 /// `#` matches the remaining levels and may only be the last segment; `+` matches exactly one
-/// level and may appear anywhere.
+/// level and may appear anywhere. Every other level is written in letters, numbers, `_` and `-`
+/// alone, so a pattern never holds a character the `scopeQ` grammar reads as an operator.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Display)]
 #[display("{_0}")]
 #[serde(try_from = "String", into = "String")]
@@ -24,7 +25,8 @@ impl ScopePattern {
     /// # Errors
     ///
     /// Returns [`ValueError::ScopePattern`] if the pattern does not start with `/`, holds a control
-    /// character, has an empty segment, or places `#` anywhere but last.
+    /// character, has an empty segment, places `#` anywhere but last, or has a level holding a
+    /// character other than a letter, a number, `_` or `-`.
     pub fn new(value: impl Into<String>) -> Result<Self, ValueError> {
         let value = value.into();
 
@@ -75,7 +77,24 @@ fn check(value: &str) -> Option<&'static str> {
         return Some("'#' matches the remaining levels, so it can only be the last segment");
     }
 
+    if !segments.iter().all(|segment| is_level(segment)) {
+        return Some("a scope level is '+', a last '#', or letters, numbers, '_' and '-' only");
+    }
+
     None
+}
+
+/// Whether `segment` is one level of a scope pattern.
+///
+/// The `scopeQ` grammar (ETSI GS CIM 009 v1.9.1 clause 4.19, and clause 4.18 for the scope of an
+/// entity) spells a level as a Unicode letter followed by letters, numbers and `_`, or as `+`, with
+/// `#` after the last level. Two departures from it are accepted, because deployments use them:
+/// `-` within a level, and a level that starts with a number or `_`. Anything else is refused. A
+/// `,` or a `|` is the disjunction, and `;`, `(` and `)` are the other operators, so a level holding
+/// one would be read as one scope here and as several by the broker. The remaining characters are
+/// outside the grammar, so a scope holding one is not a scope this check can compare.
+fn is_level(segment: &str) -> bool {
+    matches!(segment, "+" | "#") || segment.chars().all(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
 }
 
 impl TryFrom<String> for ScopePattern {
@@ -142,6 +161,56 @@ mod tests {
             let refused = ScopePattern::new(broken);
 
             assert!(refused.is_err(), "{broken:?} must be refused, got {refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_holding_a_scope_q_operator_is_refused() {
+        // `,` and `|` are both the disjunction of clause 4.19. Read as part of one scope,
+        // `/Madrid/A,/Secret/#` lies inside `/Madrid/#`; a broker reads it as two scopes, the second
+        // of which is outside it.
+        for operator in [
+            "/Madrid/A,/Secret/#",
+            "/Madrid/A|/Secret/#",
+            "/Madrid/A;/Secret/#",
+            "/Madrid/(A)",
+            "/Madrid/A,B",
+        ] {
+            let refused = ScopePattern::new(operator);
+
+            assert!(refused.is_err(), "{operator:?} must be refused, got {refused:?}");
+        }
+    }
+
+    #[test]
+    fn a_level_outside_the_scope_grammar_is_refused() {
+        // Neither a letter, a number, `_` nor `-`: every other printable ASCII character within a
+        // level, an encoding, and a wildcard inside a level.
+        let punctuation = (' '..='~')
+            .filter(|character| !character.is_ascii_alphanumeric() && !matches!(character, '_' | '-' | '/'))
+            .map(|character| format!("/Madrid/A{character}B"));
+        let wildcards = ["/Madrid/A%2C", "/Madrid/A#", "/Madrid/A+", "/Madrid/#A", "/Madrid/+A"].map(str::to_owned);
+
+        for outside in punctuation.chain(wildcards) {
+            let refused = ScopePattern::new(&outside);
+
+            assert!(refused.is_err(), "{outside:?} must be refused, got {refused:?}");
+        }
+    }
+
+    #[test]
+    fn levels_that_deployments_use_beyond_the_scope_grammar_are_accepted() {
+        // A hyphen, and a level starting with a number or `_`, are accepted because deployments use
+        // them.
+        for used in [
+            "/Madrid/North-East",
+            "/2026/Q1",
+            "/Madrid/_archive",
+            "/Málaga/Centro",
+            "/東京/渋谷",
+            "/Madrid/+/North-East/#",
+        ] {
+            assert!(ScopePattern::new(used).is_ok(), "{used:?} must be accepted");
         }
     }
 

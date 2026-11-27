@@ -237,6 +237,7 @@ mod tests {
     mod answers;
     mod purges;
     mod refusals;
+    mod scope_q_grammar;
     mod stored_entities;
 
     use super::*;

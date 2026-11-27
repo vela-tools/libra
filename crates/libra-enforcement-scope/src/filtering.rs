@@ -6,7 +6,7 @@
 //! a query answer, and a linked entity of a join answer (NGSI-LD clause 4.5.23), is judged the same
 //! way, and one with no allowed scope left is withheld whole.
 
-use crate::document::allows;
+use crate::document::allows_stored;
 use jstrict::{Value, object::Object};
 use libra_ngsi_ld_entity_document::{
     entities::{Entity, for_each_entity},
@@ -100,7 +100,7 @@ fn filter_entity(entity: &mut Object, allowed: &[ScopePattern]) -> Result<(), Un
 fn filter_value(value: &mut Value, allowed: &[ScopePattern]) -> Remainder {
     match value {
         Value::String(scope) => {
-            if is_allowed(scope, allowed) {
+            if allows_stored(allowed, scope) {
                 Remainder::Allowed
             } else {
                 Remainder::Empty
@@ -116,11 +116,6 @@ fn filter_value(value: &mut Value, allowed: &[ScopePattern]) -> Remainder {
         },
         Value::Null | Value::Boolean(_) | Value::Number(_) => Remainder::Empty,
     }
-}
-
-/// Whether a scope as written is covered by the restriction.
-fn is_allowed(scope: &str, allowed: &[ScopePattern]) -> bool {
-    ScopePattern::new(scope).is_ok_and(|scope| allows(allowed, &scope))
 }
 
 #[cfg(test)]

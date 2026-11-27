@@ -10,6 +10,14 @@ scope-on-write = "required"   # or "optional"; the default is "required"
 
 `/Madrid/#` matches `/Madrid/A` and `/Madrid/A/B`. It does not match `/Berlin/A`. `/Madrid/+` matches `/Madrid/A` and not `/Madrid/A/B`.
 
+## Scope syntax
+
+A scope is an absolute path of levels, such as `/Madrid/Gardens/ParqueNorte`. A level is written in characters that Unicode classes as alphabetic or numeric, and in `_` and `-`. Some combining marks are neither, such as the accent of a decomposed `á` or the Devanagari virama, so a level that needs one is refused. Write an accented letter precomposed. A level may also be `+`, or `#` as the last level. The same rule holds for a pattern in a policy, for a scope in a `scopeQ` filter, and for a scope that an entity or a registration carries. NGSI-LD (ETSI GS CIM 009 v1.9.1, clauses 4.18 and 4.19) starts a level with a letter and has no `-`. Libra accepts both because deployments use them. Any other character in a level is refused. A policy that holds one does not load, and a request that carries one is a `400`. Some of these characters are `scopeQ` operators, and the others are outside the syntax NGSI-LD defines for a scope.
+
+A scope must start with `/`. NGSI-LD lets the scope of an entity leave it out, and Libra does not, so that a scope reads the same in a payload, in a policy and in a filter. A write payload that names a scope without it is a `400`. So is the value `urn:ngsi-ld:null`, which NGSI-LD uses to delete an entity's scopes. A scope the broker already holds is judged by the same syntax, and one outside it is covered by no pattern. An entity or registration whose only scopes are of that kind is answered as an absent identifier is. Such a scope is removed from every answer. A write needs every scope the entity carries to be allowed, so an entity that carries such a scope can be read through its allowed scopes but not written.
+
+A `scopeQ` filter combines scopes. `;` is and. `|` and `,` are both or, as the specification defines them. `;` binds tighter than `|` and `,`, and parentheses group. Libra judges every scope of a filter on its own, so it reads `/Madrid/A,/Berlin/#` as two scopes, just as the broker does. A disjunction that Libra forwards is always written with `|`. A filter must not contain whitespace.
+
 ## One entity, several scopes
 
 An entity can carry several scopes, so the relation between an entity and a caller is many-to-many. Reads and writes take opposite sides of it:
@@ -49,6 +57,9 @@ Under a restriction allowing `/Madrid/#`:
 | --- | --- |
 | `GET /entities?scopeQ=/Madrid/Gardens/%23` | forwarded unchanged: the filter is inside the restriction |
 | `GET /entities?scopeQ=/Madrid/Gardens/%23\|/Berlin/%23` | forwarded as `scopeQ=/Madrid/Gardens/%23` |
+| `GET /entities?scopeQ=/Madrid/Gardens/%23,/Berlin/%23` | forwarded as `scopeQ=/Madrid/Gardens/%23`: `,` is or, as `\|` is |
+| `POST /subscriptions` with `"scopeQ": "/Madrid/A,/#"` | forwarded with `"scopeQ": "/Madrid/A\|/Madrid/#"` |
+| `GET /entities?scopeQ=/Madrid/A.B` | `400`: `.` is not a scope character |
 | `GET /entities?scopeQ=(/Madrid/%23;/Berlin/%23)` | `403`: the conjunction names a disallowed scope |
 | `GET /entities/urn:example:Entity:1` where the entity is scoped `/Madrid/A` | answered unchanged |
 | the same entity scoped `[/Madrid/A, /Secret/X]` | answered, with `scope` reduced to `/Madrid/A` |
