@@ -60,6 +60,9 @@ allow = ["Apache-2.0 WITH LLVM-exception"]
 [advisories]
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
+# An unmaintained crate anywhere in the graph is reported, not only one Libra depends on directly:
+# the crates that ship in the binary are mostly transitive.
+unmaintained = "all"
 # Every entry states what it is, why it is tolerable, and what would let it be removed.
 #
 # The first is an "unmaintained" advisory rather than a vulnerability. `proc-macro-error` is a
@@ -67,23 +70,12 @@ yanked = "deny"
 # langtag -> static-automata. It runs inside the compiler and does not ship in the binary. Exit
 # condition: upstream moving `static-automata` off it. Re-check on every bump.
 #
-# The last is a real vulnerability, and is here because it is not reachable from anything Libra
-# ships. Read its reason before adding another of that kind.
+# The second is an "unmaintained" advisory as well. chrono ships in the binary, reached through
+# jsonld -> jsonld-serialization -> xsd-rs, and the advisory names no flaw in it. Exit condition:
+# upstream moving `xsd-rs` off it.
 ignore = [
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained. Build-time only, via static-automata-macros under langtag; it does not ship in the binary." },
-
-    # A real vulnerability, tolerated only because the code it affects is not in anything Libra
-    # ships. The Marvin attack recovers an RSA *private* key by timing that key's operations. Libra
-    # holds no RSA private key: it verifies signatures with public keys fetched from a JWKS, and
-    # `jsonwebtoken` is built against `aws_lc_rs` precisely so that `rsa` is absent from the
-    # production graph: `cargo tree --package libra --edges normal,build` finds no `rsa` at all.
-    # What is left is a dev-dependency that mints a throwaway key so the token-validator tests can
-    # sign a fixture, in a binary that is never network-reachable and never sees a real key.
-    #
-    # Exit condition: mint the test fixture with `aws-lc-rs` instead and drop the dev-dependency,
-    # which also removes a release-candidate crate (`rsa 0.10.0-rc.18`) from the tree. If `rsa` ever
-    # reappears in the production graph, this entry must be deleted rather than widened.
-    { id = "RUSTSEC-2023-0071", reason = "rsa Marvin attack. Not in the production graph: jsonwebtoken uses aws_lc_rs. Remaining use is a dev-dependency minting a throwaway key for test fixtures, with no private key and no network." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macros of static-automata-macros 1.1.0, static-regular-grammar 2.0.2 and str-newtype-derive 2.0.0 use it, so it runs while Libra compiles and none of its code is in the binary." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists." },
 ]
 
 [bans]
