@@ -9,3 +9,11 @@ crates = ["proc-macro-error@1.0.4"]
 [RUSTSEC-2026-0543]
 justification = "vulnerable_code_not_present"
 crates = ["chrono@0.4.45"]
+
+[RUSTSEC-2026-0183]
+justification = "component_not_present"
+crates = ["git2@0.20.4"]
+
+[RUSTSEC-2026-0184]
+justification = "component_not_present"
+crates = ["git2@0.20.4"]
