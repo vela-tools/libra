@@ -1,0 +1,14 @@
+# cargo-about writes the licence texts the image ships beside the binary. The accepted licences are
+# deny.toml's allow list, and each per-crate exception mirrors one there, so a crate that passes the
+# licence gate always has a text to ship. Build and dev dependencies are left out: nothing of them is
+# in the binary.
+accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "EUPL-1.2"]
+
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+[webpki-root-certs]
+accepted = ["CDLA-Permissive-2.0"]
+
+[webpki-roots]
+accepted = ["CDLA-Permissive-2.0"]
