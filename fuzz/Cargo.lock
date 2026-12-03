@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "libra-config"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "figment2",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-member"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "http",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-scope"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "http",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "libra-entity-preflight"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "futures",
  "http",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "libra-fetched-body"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "reqwest",
  "thiserror 2.0.21",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "libra-forwarding"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "http",
  "ipnet",
@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-authenticator"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "libra-policy-model",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-claims"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "libra-policy-model",
  "serde",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-jwks"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "arc-swap",
  "derive_more",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-jwt"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "jsonwebtoken",
  "libra-config",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "libra-json-body"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "jstrict",
@@ -1859,7 +1859,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-context"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "iri-rs",
  "jsonld",
@@ -1882,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-context-layer"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "http-body-util",
@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-term-expansion"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "futures",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "libra-linked-entity-layer"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "http",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-entity-document"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "jstrict",
  "libra-ngsi-ld-query",
@@ -1942,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-operation"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "http",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-operation-layer"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "http",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-query"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "http",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-query-layer"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "http",
@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-registration"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "jstrict",
  "libra-jsonld-term-expansion",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-representation"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "thiserror 2.0.21",
@@ -2010,7 +2010,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-representation-layer"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "libra-config",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-engine"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "jiff",
  "libra-jsonld-term-expansion",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-model"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "derive_more",
  "iri-rs",
@@ -2052,7 +2052,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-store"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "arc-swap",
  "libra-config",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "libra-problem-details"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "hyper",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "libra-response-json"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "axum",
  "jstrict",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "libra-tenant"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "http",
  "libra-config",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "libra-via-pseudonym"
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 dependencies = [
  "http",
  "serde",

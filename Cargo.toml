@@ -4,7 +4,7 @@ resolver = "3"
 
 # Every member inherits the workspace version and licence: the tree releases as a unit, not per crate.
 [workspace.package]
-version = "1.0.0-beta.1"
+version = "1.0.0-beta.2"
 edition = "2024"
 rust-version = "1.98.0"
 license = "EUPL-1.2"
