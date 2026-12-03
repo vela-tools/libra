@@ -1,7 +1,8 @@
 name: release
 
 # Libra ships as a container image and nothing else, so a release is the image plus a GitHub release
-# that names it. No binary archives are published.
+# that names it. No binary archives are published. The release carries what describes the image: an
+# SPDX and a CycloneDX SBOM of each platform image, and the OpenVEX document of the commit.
 
 on:
   push:
@@ -38,6 +39,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Download the SBOMs
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.image.outputs.sboms }}
+          path: dist
+
+      - name: Stage the VEX document
+        run: cp .vex/libra.openvex.json dist/libra.openvex.json
 
       - name: Generate release notes
         id: changelog
@@ -104,11 +114,15 @@ jobs:
             echo '```sh'
             echo "gh attestation verify oci://${IMAGE}:${GITHUB_REF_NAME} --repo ${GITHUB_REPOSITORY}"
             echo '```'
+            echo
+            echo "The image also carries an OpenVEX attestation, attached here as \`libra.openvex.json\`. Each platform image carries an SPDX and a CycloneDX SBOM, attached here as \`libra-linux-<architecture>.spdx.json\` and \`libra-linux-<architecture>.cdx.json\`. The licence texts of every crate the binary links are in the image, under \`/usr/share/doc/libra\`."
           } >> release-body.md
 
       - name: Create release
         uses: ncipollo/release-action@v1
         with:
+          artifacts: "dist/libra-linux-*.spdx.json,dist/libra-linux-*.cdx.json,dist/libra.openvex.json"
+          artifactErrorsFailBuild: true
           allowUpdates: true
           draft: false
           makeLatest: ${{ steps.release_type.outputs.makeLatest }}

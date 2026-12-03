@@ -9,6 +9,9 @@ on:
       digest:
         description: Digest of the multi-platform manifest list that was pushed.
         value: ${{ jobs.merge.outputs.digest }}
+      sboms:
+        description: Name of the artifact holding the SPDX and CycloneDX SBOM of each platform image.
+        value: ${{ jobs.merge.outputs.sboms }}
   workflow_dispatch:
 
 permissions:
@@ -28,9 +31,13 @@ jobs:
     uses: ./.github/workflows/test.yaml
   deny:
     uses: ./.github/workflows/deny.yaml
+  about:
+    uses: ./.github/workflows/about.yaml
+  vex:
+    uses: ./.github/workflows/vex.yaml
 
   build:
-    needs: [fmt, clippy, test, deny]
+    needs: [fmt, clippy, test, deny, about, vex]
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +78,11 @@ jobs:
         with:
           context: .
           platforms: ${{ matrix.platform }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # The Dockerfile labels what every build shares. These are what tell one build from another.
+          labels: |
+            org.opencontainers.image.created=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+            org.opencontainers.image.revision=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.revision'] }}
+            org.opencontainers.image.version=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.version'] }}
           cache-from: type=gha,scope=${{ env.PLATFORM_SLUG }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_SLUG }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
@@ -95,6 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
+      sboms: sboms
     permissions:
       artifact-metadata: write
       attestations: write
@@ -102,6 +114,9 @@ jobs:
       id-token: write
       packages: write
     steps:
+      # The attestation steps are actions of this repository.
+      - uses: actions/checkout@v7
+
       - name: Download digests
         uses: actions/download-artifact@v8
         with:
@@ -195,3 +210,29 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.digest.outputs.digest }}
           push-to-registry: true
+
+      # The OpenVEX document of this commit, so a scanner reading the registry sees which advisories
+      # the image is not affected by.
+      - name: Attest VEX
+        uses: ./.github/actions/vex-attestation
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.digest.outputs.digest }}
+
+      - name: Attest SBOMs
+        id: sboms
+        uses: ./.github/actions/sbom-attestation
+        with:
+          image: ${{ env.IMAGE }}
+          digest: ${{ steps.digest.outputs.digest }}
+
+      # release.yaml attaches these to the GitHub release.
+      - name: Upload the SBOMs
+        uses: actions/upload-artifact@v7
+        with:
+          name: sboms
+          path: |
+            ${{ steps.sboms.outputs.directory }}/*.spdx.json
+            ${{ steps.sboms.outputs.directory }}/*.cdx.json
+          if-no-files-found: error
+          retention-days: 1
