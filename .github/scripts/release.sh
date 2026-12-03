@@ -35,7 +35,8 @@
 #                  range of the tag's notes and the tags git-cliff folds while writing them.
 set -euo pipefail
 
-# The git-cliff release the changelog and the release notes are written with.
+# The git-cliff release the release workflow writes the release notes with. The changelog is written
+# with whichever git-cliff is installed here.
 readonly GIT_CLIFF_VERSION=2.14.2
 # The tags cliff.toml counts as releases: its tag_pattern.
 readonly RELEASE_TAG='^v[1-9][0-9]*\.'
@@ -268,10 +269,7 @@ fold_pattern() {
 }
 
 require_git_cliff() {
-    command -v git-cliff > /dev/null || die "git-cliff $GIT_CLIFF_VERSION is not installed"
-    local installed
-    installed="$(git cliff --version | awk '{ print $2 }')"
-    [[ "$installed" == "$GIT_CLIFF_VERSION" ]] || die "git-cliff $installed is installed; the release needs $GIT_CLIFF_VERSION, the version the release workflow uses"
+    command -v git-cliff > /dev/null || die "git-cliff is not installed"
 }
 
 # Writes the changelog of HEAD to $1. With a tag in $2, the commits after the last release are that
