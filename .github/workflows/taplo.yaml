@@ -7,11 +7,8 @@ on:
       - "**/*.toml"
       - ".taplo.toml"
       - ".github/workflows/taplo.yaml"
+  # No path filter here. The job is a required check, and a pull request that skips it never merges.
   pull_request:
-    paths:
-      - "**/*.toml"
-      - ".taplo.toml"
-      - ".github/workflows/taplo.yaml"
 
 concurrency:
   group: taplo-${{ github.ref }}
