@@ -64,8 +64,7 @@ fn seed(stack: &Endpoints, kind: &str, scope: &str) -> String {
 fn identifiers(answer: &Value) -> Vec<&str> {
     answer
         .as_array()
-        .map(|entities| entities.iter().filter_map(|entity| entity.get("id").and_then(Value::as_str)).collect())
-        .unwrap_or_default()
+        .map_or_default(|entities| entities.iter().filter_map(|entity| entity.get("id").and_then(Value::as_str)).collect())
 }
 
 /// Reads through the proxy and reports the status and the body.

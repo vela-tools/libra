@@ -21,6 +21,7 @@ libra-policy-engine.workspace = true
 libra-policy-model.workspace = true
 libra-problem-details.workspace = true
 axum = "0.8.9"
+http = "1.6.0"
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 jstrict = "0.16.2"
 thiserror = "2.0.21"
@@ -28,7 +29,6 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
-http = "1.6.0"
 http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }

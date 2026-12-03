@@ -682,7 +682,7 @@ mod tests {
             }
         }
 
-        let fetched = server.received_requests().await.map(|requests| requests.len()).unwrap_or_default();
+        let fetched = server.received_requests().await.map_or_default(|requests| requests.len());
         assert!(fetched > 2, "the byte bound must evict and refetch, not hold both: {fetched} fetches");
     }
 

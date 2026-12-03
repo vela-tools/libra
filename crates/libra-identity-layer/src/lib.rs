@@ -11,9 +11,9 @@
 use crate::credential::{Presented, authenticate, required};
 use axum::{
     extract::Request,
-    http::header::AUTHORIZATION,
     response::{IntoResponse, Response},
 };
+use http::header::AUTHORIZATION;
 use libra_audit::{
     credential::FingerprintKey,
     slot::{Access, AuditSlot},

@@ -223,8 +223,7 @@ mod tests {
     fn names(document: &Value, pointer: &str) -> Vec<String> {
         at(document, pointer)
             .and_then(Value::as_array)
-            .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default()
+            .map_or_default(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
     }
 
     #[test]

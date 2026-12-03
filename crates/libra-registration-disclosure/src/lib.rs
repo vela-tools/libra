@@ -9,9 +9,9 @@
 
 use axum::{
     extract::Request,
-    http::header::ACCEPT_ENCODING,
     response::{IntoResponse, Response},
 };
+use http::header::ACCEPT_ENCODING;
 use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_registration::source_info::withhold_source_info;
 use libra_policy_engine::registration_disclosure::RegistrationDisclosure;

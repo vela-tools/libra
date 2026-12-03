@@ -15,6 +15,7 @@ libra-policy-engine.workspace = true
 libra-problem-details.workspace = true
 libra-response-json.workspace = true
 axum = "0.8.9"
+http = "1.6.0"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 

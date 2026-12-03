@@ -12,6 +12,7 @@ publish.workspace = true
 libra-config.workspace = true
 libra-problem-details.workspace = true
 axum = "0.8.9"
+http = "1.6.0"
 http-body-util = "0.1.5"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync"] }

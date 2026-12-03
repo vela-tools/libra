@@ -376,12 +376,7 @@ mod tests {
     async fn body_of(response: Response) -> String {
         use http_body_util::BodyExt;
 
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         String::from_utf8_lossy(&bytes).into_owned()
     }

@@ -296,10 +296,7 @@ mod tests {
 
         narrow_selectors(&mut parameters, &picking(&["speed", "brand"]), &context()).expect("it should narrow");
 
-        let selected: Vec<&str> = parameters
-            .get(&ParameterName::ATTRS)
-            .map(|value| value.split(',').collect())
-            .unwrap_or_default();
+        let selected: Vec<&str> = parameters.get(&ParameterName::ATTRS).map_or_default(|value| value.split(',').collect());
 
         assert_eq!(selected.len(), 2);
         assert!(selected.contains(&"speed"));

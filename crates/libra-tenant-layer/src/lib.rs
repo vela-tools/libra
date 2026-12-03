@@ -173,12 +173,7 @@ mod tests {
         let mut service = TenantLayer::new(Multitenancy { policy }).layer(inner());
         let response = service.call(request).await.unwrap_or_else(|error| match error {});
         let status = response.status();
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }

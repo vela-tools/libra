@@ -75,8 +75,7 @@ attributes = ["location"]
     let omit: Vec<&str> = forwarded
         .pointer("/notification/omit")
         .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|values| values.iter().filter_map(Value::as_str).collect());
     assert!(
         omit.contains(&"location"),
         "the hidden attribute must be added to notification.omit: {}",
@@ -86,8 +85,7 @@ attributes = ["location"]
     let attributes: Vec<&str> = forwarded
         .pointer("/notification/attributes")
         .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|values| values.iter().filter_map(Value::as_str).collect());
     assert!(
         !attributes.contains(&"location"),
         "the hidden attribute must be dropped from the notification allowlist: {}",

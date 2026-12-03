@@ -24,9 +24,9 @@ use crate::{
 };
 use axum::{
     extract::Request,
-    http::header::ACCEPT_ENCODING,
     response::{IntoResponse, Response},
 };
+use http::header::ACCEPT_ENCODING;
 use libra_enforcement_member::{
     linked_join::{Answer, linked_join},
     unnarrowable::{Unnarrowable, refuse_unnarrowable},
@@ -330,7 +330,7 @@ mod tests {
 
         fn scope_filter(&self) -> Option<String> {
             let uri = self.uri()?;
-            let query = uri.split_once('?').map(|(_, query)| query).unwrap_or_default();
+            let query = uri.split_once('?').map_or_default(|(_, query)| query);
 
             QueryParameters::parse(query).ok()?.get(&ParameterName::SCOPE_Q).map(str::to_owned)
         }
@@ -371,7 +371,7 @@ mod tests {
                 *uri.lock().unwrap_or_else(PoisonError::into_inner) = Some(request.uri().to_string());
                 *accept_encoding.lock().unwrap_or_else(PoisonError::into_inner) = request.headers().contains_key(ACCEPT_ENCODING);
 
-                let bytes = request.into_body().collect().await.map(http_body_util::Collected::to_bytes).unwrap_or_default();
+                let bytes = request.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
                 *body.lock().unwrap_or_else(PoisonError::into_inner) = String::from_utf8_lossy(&bytes).into_owned();
 
                 let mut builder = Response::builder().status(reply.status);
@@ -454,12 +454,7 @@ mod tests {
     }
 
     async fn body_json(response: Response) -> Value {
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         strict::parse(&bytes).expect("the response body should be JSON")
     }
@@ -1733,12 +1728,7 @@ mod tests {
             .get(CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<usize>().ok());
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         assert_eq!(declared, Some(bytes.len()));
     }

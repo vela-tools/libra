@@ -90,7 +90,7 @@ pub async fn serve(
         .as_ref()
         .map(|signing| signing.keys.clone().start_refresh_task(signing.refresh_period)); // the task owns a handle to the shared key set
     let keeper = background.key_store.as_ref().map(LeaseKeeper::start);
-    let stop_requests = keeper.as_ref().map(LeaseKeeper::stop_requests).unwrap_or_default();
+    let stop_requests = keeper.as_ref().map_or_default(LeaseKeeper::stop_requests);
 
     info!(host = %config.libra.host.host(), port = config.libra.port, "libra is listening");
 

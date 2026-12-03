@@ -20,9 +20,9 @@ use crate::{
 use axum::{
     body::Body,
     extract::Request,
-    http::request::Parts,
     response::{IntoResponse, Response},
 };
+use http::request::Parts;
 use jstrict::Value;
 use libra_config::aggregation::{Aggregation, ShortPeriod};
 use libra_json_body::request_body::RequestBody;
@@ -344,7 +344,7 @@ mod tests {
             async move {
                 *seen.uri.lock().unwrap_or_else(PoisonError::into_inner) = Some(request.uri().to_string());
 
-                let bytes = request.into_body().collect().await.map(http_body_util::Collected::to_bytes).unwrap_or_default();
+                let bytes = request.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
                 *seen.body.lock().unwrap_or_else(PoisonError::into_inner) = String::from_utf8_lossy(&bytes).into_owned();
 
                 Ok(Response::new(Body::empty()))

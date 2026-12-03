@@ -317,7 +317,7 @@ mod tests {
                 *accept_encoding.lock().unwrap_or_else(PoisonError::into_inner) =
                     request.headers().get(ACCEPT_ENCODING).and_then(|value| value.to_str().ok()).map(str::to_owned);
                 let length = request.headers().get(CONTENT_LENGTH).and_then(|value| value.to_str().ok()).map(str::to_owned);
-                let bytes = request.into_body().collect().await.map(http_body_util::Collected::to_bytes).unwrap_or_default();
+                let bytes = request.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
                 *forwarded.lock().unwrap_or_else(PoisonError::into_inner) = (bytes.to_vec(), length);
 
                 let mut builder = Response::builder().status(StatusCode::OK).header(CONTENT_TYPE, content_type);
@@ -364,12 +364,7 @@ mod tests {
     }
 
     async fn body_of(response: Response) -> String {
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         String::from_utf8_lossy(&bytes).into_owned()
     }

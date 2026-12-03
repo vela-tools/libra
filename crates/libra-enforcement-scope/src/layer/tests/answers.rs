@@ -121,11 +121,6 @@ async fn an_unrestricted_collection_answer_is_forwarded_byte_for_byte() {
     )
     .await;
 
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .map(http_body_util::Collected::to_bytes)
-        .unwrap_or_default();
+    let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
     assert_eq!(String::from_utf8_lossy(&bytes), ANSWER);
 }
