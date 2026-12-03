@@ -3,8 +3,8 @@
   "@id": "https://github.com/vela-tools/libra/blob/main/.vex/libra.openvex.json",
   "author": "Libra",
   "timestamp": "2026-12-03T08:25:50Z",
-  "last_updated": "2026-12-03T08:25:50Z",
-  "version": 1,
+  "last_updated": "2026-12-03T08:33:26Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -31,6 +31,58 @@
       "status": "not_affected",
       "justification": "component_not_present",
       "impact_statement": "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macros of static-automata-macros 1.1.0, static-regular-grammar 2.0.2 and str-newtype-derive 2.0.0 use it, so it runs while Libra compiles and none of its code is in the binary."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0183"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "git2 0.20.4 is unsound when a caller lists the references of a remote. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never lists a remote. It runs while Libra compiles and none of its code is in the binary."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0184"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "git2 0.20.4 is unsound when a caller reads the signature of a blame hunk built from a buffer. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never blames a file. It runs while Libra compiles and none of its code is in the binary."
     },
     {
       "vulnerability": {
