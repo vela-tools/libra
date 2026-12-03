@@ -1,0 +1,34 @@
+name: about
+
+# The image ships the licence text of every crate in the binary, which the image build writes with
+# cargo-about. This fails a change that adds a crate cargo-about finds no accepted licence text for,
+# before an image build does.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: about-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  about:
+    name: cargo about generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # The version the image build pins.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+          fallback: none
+      - run: cargo fetch --locked
+      - run: cargo about generate --frozen --fail --all-features --output-file "${RUNNER_TEMP}/third-party-licenses.md" third-party-licenses/template.hbs
