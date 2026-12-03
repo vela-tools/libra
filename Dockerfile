@@ -15,21 +15,25 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY . .
 RUN cargo build --release --locked --bin libra
 
-FROM debian:trixie-20261027-slim AS runtime
+FROM chef AS rootfs
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# The runtime image has no shell to create these in.
+RUN mkdir -p /rootfs/etc/libra/policies /rootfs/var/lib/libra
+
+# glibc, libgcc_s, CA certificates and time zone data. No shell, no package manager.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS runtime
 
 # The key store and the policy directory belong to the user Libra runs as, never to root: whoever
 # can write either one decides who gets in.
-RUN useradd --system --no-create-home --shell /usr/sbin/nologin libra \
-    && mkdir -p /etc/libra/policies /var/lib/libra \
-    && chown libra:libra /var/lib/libra
-
+#
+# 999 is the UID and GID of the `libra` system user that earlier, Debian-based images created, so a
+# key store volume one of them initialised stays writable. The user has no passwd entry, and Libra
+# needs none.
+COPY --from=rootfs /rootfs/etc/libra /etc/libra
+COPY --from=rootfs --chown=999:999 /rootfs/var/lib/libra /var/lib/libra
 COPY --from=builder /libra/target/release/libra /usr/local/bin/libra
 
-USER libra
+USER 999:999
 EXPOSE 5667
 VOLUME ["/var/lib/libra"]
 
