@@ -12,13 +12,13 @@ publish.workspace = true
 bs58 = { version = "0.5.1", features = ["check"] }
 derive_more = { version = "2.1.1", features = ["display"] }
 getrandom = "0.4.3"
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 secrecy = "0.10.3"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 ulid = { version = "3.0.0", default-features = false }
-zeroize = "1.9.1"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 hex = "0.4.3"

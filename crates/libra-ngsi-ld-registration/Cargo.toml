@@ -9,7 +9,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-jstrict = "0.16.0"
+jstrict = "0.16.2"
 libra-jsonld-term-expansion.workspace = true
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

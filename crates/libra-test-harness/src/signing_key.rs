@@ -6,7 +6,7 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
+use rsa::{PrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
 use serde_json::Value;
 
 /// One RSA signing key, and the identifier a JWKS advertises it under.
@@ -28,7 +28,7 @@ impl SigningKey {
     #[must_use]
     pub fn generate(kid: &str) -> Self {
         let mut rng = rand::rng();
-        let private = RsaPrivateKey::new(&mut rng, 2048).expect("generating an RSA key");
+        let private = PrivateKey::new(&mut rng, 2048).expect("generating an RSA key");
 
         let modulus = URL_SAFE_NO_PAD.encode(private.n().as_ref().to_be_bytes_trimmed_vartime());
         let exponent = URL_SAFE_NO_PAD.encode(private.e().to_be_bytes_trimmed_vartime());

@@ -27,7 +27,7 @@ libra-build-info.workspace = true
 libra-config.workspace = true
 libra-identity-key-commands.workspace = true
 libra-server.workspace = true
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 clap-markdown = "0.1.5"
 clap-themes = "0.1.3"
 human-panic = "2.0.8"
@@ -52,15 +52,15 @@ libra-problem-details.workspace = true
 libra-tenant-layer.workspace = true
 libra-test-harness.workspace = true
 axum = "0.8.9"
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 reqwest = { version = "0.13.5", features = ["blocking", "json"] }
 serde_json = "1.0.154"
 strum = { version = "0.28.0", features = ["derive"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
-toml = "1.1.8"
+toml = "1.2.3"
 tower = { version = "0.5.3", features = ["util"] }
-url = "2.5.8"
+url = "2.5.9"
 
 [workspace.dependencies]
 libra-audit = { path = "crates/libra-audit" }

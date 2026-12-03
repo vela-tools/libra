@@ -10,8 +10,8 @@ publish.workspace = true
 
 [dependencies]
 futures = "0.3.34"
-http = "1.5.0"
-jstrict = "0.16.0"
+http = "1.6.0"
+jstrict = "0.16.2"
 libra-fetched-body.workspace = true
 libra-json-body.workspace = true
 libra-jsonld-term-expansion.workspace = true
@@ -21,7 +21,7 @@ libra-tenant.workspace = true
 percent-encoding = "2.3.2"
 reqwest = "0.13.5"
 thiserror = "2.0.21"
-url = "2.5.8"
+url = "2.5.9"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

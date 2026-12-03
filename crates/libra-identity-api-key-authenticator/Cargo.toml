@@ -13,7 +13,7 @@ libra-identity-api-key.workspace = true
 libra-identity-authenticator.workspace = true
 libra-identity-key-store.workspace = true
 libra-policy-model.workspace = true
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 tracing = "0.1.44"
 
 [dev-dependencies]

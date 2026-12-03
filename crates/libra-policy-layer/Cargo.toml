@@ -23,7 +23,7 @@ libra-policy-store.workspace = true
 libra-problem-details.workspace = true
 libra-tenant.workspace = true
 axum = "0.8.9"
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 
@@ -35,7 +35,7 @@ http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
-url = "2.5.8"
+url = "2.5.9"
 
 [lints]
 workspace = true

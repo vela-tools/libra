@@ -13,10 +13,10 @@ libra-config.workspace = true
 libra-jsonld-context.workspace = true
 libra-jsonld-term-expansion.workspace = true
 libra-policy-model.workspace = true
-arc-swap = "1.9.3"
+arc-swap = "1.9.5"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "sync"] }
-toml = "1.1.8"
+toml = "1.2.3"
 tracing = "0.1.44"
 
 [dev-dependencies]
@@ -24,7 +24,7 @@ libra-log-capture.workspace = true
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
-url = "2.5.8"
+url = "2.5.9"
 wiremock = "0.6.5"
 
 [lints]
