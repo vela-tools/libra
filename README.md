@@ -181,6 +181,8 @@ Never report a security vulnerability through a public issue. Follow the [Libra 
 
 Libra is licensed under the [European Union Public Licence v. 1.2](LICENSE.md) (EUPL-1.2). The full licence text in all EU languages and additional information are available at [eupl.eu](https://eupl.eu/).
 
+The container image ships the licence text of every third-party crate in the binary, under `/usr/share/doc/libra`.
+
 ## About
 
 Libra is part of Vela Tools, an open-core infrastructure project for the NGSI-LD ecosystem. SenLab d.o.o. builds it in Ljubljana, Slovenia. Learn more at [velacontext.com](https://velacontext.com).

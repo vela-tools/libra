@@ -86,6 +86,8 @@ This policy does **not** cover:
 - Issues with deployment infrastructure operated by individual users
 - Social engineering, physical attacks, or denial-of-service against velacontext.com
 
+A published advisory against one of Libra's dependencies that does not affect the image is ruled on in [advisory rulings](https://vela-tools.github.io/libra/docs/security/advisory-rulings), and the image's OpenVEX document tells scanners so. If you find that one of those rulings is wrong, that is a report under this policy.
+
 ---
 
 ## Recognition
