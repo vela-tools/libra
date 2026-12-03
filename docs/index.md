@@ -61,6 +61,7 @@ Libra is an authentication and authorization proxy in front of an NGSI-LD contex
 | --- | --- |
 | [Threat model](security/threat-model.md) | Trust boundaries, the attacker model, and the fail-closed guarantees |
 | [Known limitations](security/known-limitations.md) | What this release does not defend, and the behaviours it accepts |
+| [Advisory rulings](security/advisory-rulings.md) | The dependency advisories that do not affect the image, why, and the OpenVEX document that tells scanners so |
 | [Testing](testing.md) | The workspace tests, the end-to-end suite against a broker, and the broker parity harness |
 
 ## Reference

@@ -16,11 +16,31 @@ cosign verify ghcr.io/vela-tools/libra:vX.Y.Z \
 gh attestation verify oci://ghcr.io/vela-tools/libra:vX.Y.Z --repo vela-tools/libra
 ```
 
+The image also carries an OpenVEX attestation, on the manifest list and on each platform image. It is the document that tells scanners which advisories against Libra's dependencies do not affect the image, and why, as [Advisory rulings](security/advisory-rulings.md) describes. Verify it with:
+
+```sh
+gh attestation verify oci://ghcr.io/vela-tools/libra:vX.Y.Z --repo vela-tools/libra \
+  --predicate-type https://openvex.dev/ns/v0.2.0
+```
+
+Each platform image also carries two SBOMs, which [Syft](https://github.com/anchore/syft) writes from it, one in SPDX 2.3 and one in CycloneDX 1.6, each attested to that platform image. An SBOM describes one platform image, so its attestation sits on that image's digest rather than on the manifest list. List the platform digests, then verify each SBOM by its predicate type:
+
+```sh
+docker buildx imagetools inspect ghcr.io/vela-tools/libra:vX.Y.Z
+gh attestation verify oci://ghcr.io/vela-tools/libra@sha256:... --repo vela-tools/libra \
+  --predicate-type https://spdx.dev/Document/v2.3
+gh attestation verify oci://ghcr.io/vela-tools/libra@sha256:... --repo vela-tools/libra \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+The GitHub release attaches the same documents for tools that fetch nothing from a registry: `libra.openvex.json`, and `libra-linux-amd64.spdx.json`, `libra-linux-amd64.cdx.json` and their `arm64` counterparts. The SBOMs list the crates the binary was built from, because the binary carries that list itself, and scanners such as Trivy and Grype read it from the binary as well.
+
 | Path | Purpose |
 | --- | --- |
 | `/etc/libra.toml` | Where Libra looks for a configuration file. The image ships none, so it runs on the built-in defaults until you mount one here. |
 | `/etc/libra/policies` | The policy directory. Empty in the image, so Libra starts and refuses every request until you mount policies here. |
 | `/var/lib/libra` | The API key store, a volume. Whoever can write it can issue keys. |
+| `/usr/share/doc/libra` | Libra's licence and notice, and the licence text of every crate the binary links, with the notice of each crate that ships one. |
 
 The image needs no configuration file. Set what you change with `LIBRA__<SECTION>__<KEY>` environment variables, as the [configuration reference](reference/configuration.md) describes. To use a file instead, start one with `docker run --rm ghcr.io/vela-tools/libra:vX.Y.Z config init > libra.toml`, which prints every key at its default, and mount it at `/etc/libra.toml`. Set `LIBRA__CONFIG_FILE=/etc/libra.toml` as well, so a mount that went wrong stops startup instead of leaving Libra on the defaults.
 
