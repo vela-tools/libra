@@ -4,7 +4,7 @@ Libra ships as a container image and nothing else. It is a reverse proxy deploye
 
 ## The image
 
-Each release publishes a multi-platform image (`linux/amd64`, `linux/arm64`) to `ghcr.io/vela-tools/libra`, tagged with the version. Version tags plus `latest`. Until the first stable release, `latest` is the newest pre-release. From then on only a stable release moves it. The base is Debian slim with the CA certificates needed to fetch contexts and signing keys over TLS, and Libra runs as an unprivileged system user with no shell.
+Each release publishes a multi-platform image (`linux/amd64`, `linux/arm64`) to `ghcr.io/vela-tools/libra`, tagged with the version. Version tags plus `latest`. Until the first stable release, `latest` is the newest pre-release. From then on only a stable release moves it. The base is distroless Debian. It holds the C runtime, the CA certificates needed to fetch contexts and signing keys over TLS, and time zone data, with no shell and no package manager. Libra runs as an unprivileged user, UID and GID 999. A directory you bind-mount at `/var/lib/libra` must be writable by that user.
 
 Every image is signed with cosign and carries a build provenance attestation. An operator can use these to confirm what is running:
 
