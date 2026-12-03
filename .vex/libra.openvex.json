@@ -1,0 +1,62 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/vela-tools/libra/blob/main/.vex/libra.openvex.json",
+  "author": "Libra",
+  "timestamp": "2026-12-03T08:25:50Z",
+  "last_updated": "2026-12-03T08:25:50Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2024-0370"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/proc-macro-error@1.0.4"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/proc-macro-error@1.0.4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macros of static-automata-macros 1.1.0, static-regular-grammar 2.0.2 and str-newtype-derive 2.0.0 use it, so it runs while Libra compiles and none of its code is in the binary."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0543"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.45"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/chrono@0.4.45"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "chrono 0.4.45 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists."
+    }
+  ]
+}
