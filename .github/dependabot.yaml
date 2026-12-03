@@ -35,8 +35,10 @@ updates:
           - "minor"
           - "patch"
   - package-ecosystem: "github-actions"
+    # The composite actions under .github/actions pin actions of their own.
     directories:
       - "."
+      - "/.github/actions/*"
     schedule:
       interval: "daily"
     rebase-strategy: "auto"
