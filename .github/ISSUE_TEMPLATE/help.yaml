@@ -27,7 +27,7 @@ body:
     attributes:
       label: Version
       description: The output of `libra --version`.
-      placeholder: 1.0.0-beta.1
+      placeholder: 1.0.0-beta.2
     validations:
       required: false
   - type: checkboxes

@@ -67,7 +67,7 @@ The management routes carry the same listener protections as the proxied path, i
 | --- | --- |
 | Upstream timeout (7) | There is no upstream. A 504 saying one did not answer would describe a request that was never made. |
 | In-flight ceiling (6) | The management routes are admin-authenticated, and a shared ceiling would lock the operator out during the incident the ceiling exists for. |
-| Method refusal (10) | The management routes define their own methods. |
+| Method override refusal (10) | The management routes define their own methods. |
 | Tenant, authentication, operation classification, query parsing, context, representation, linked entity resolution, authorization (12 to 19) | This is a different question with a different answer. Each management route carries the management privilege gate, which asks whether the caller is privileged rather than what the policy set allows. |
 
 The probes sit outside even that. `/ngsi-ld/auth/health` and `/ngsi-ld/auth/ready` are mounted bare. A readiness check has to answer when the identity provider does not. A protection that could refuse a probe would let one noisy client sharing its source address give an orchestrator a reason to restart a process that was serving fine.
