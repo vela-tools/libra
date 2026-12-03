@@ -1,0 +1,11 @@
+# One ruling per advisory deny.toml ignores, named by the id the ignore names: the advisory's other
+# identifiers, the OpenVEX justification and the crate versions the ruling is about. The reason is the
+# ignore's own. The image's VEX document, libra.openvex.json beside this file, is generated from both.
+
+[RUSTSEC-2024-0370]
+justification = "component_not_present"
+crates = ["proc-macro-error@1.0.4"]
+
+[RUSTSEC-2026-0543]
+justification = "vulnerable_code_not_present"
+crates = ["chrono@0.4.45"]

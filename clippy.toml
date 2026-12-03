@@ -10,3 +10,6 @@ allow-unwrap-in-tests = true
 # console section has five. Raised from the default of three here, once, instead of silenced on each
 # struct, because attributes that silence a lint are not allowed anywhere.
 max-struct-bools = 5
+
+# OpenVEX is the name of a standard, written as prose. `..` keeps clippy's own list of such names.
+doc-valid-idents = ["OpenVEX", ".."]

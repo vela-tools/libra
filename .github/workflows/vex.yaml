@@ -1,0 +1,29 @@
+name: vex
+
+# The image's OpenVEX document is generated from the advisories deny.toml ignores and the rulings on
+# them. This fails a change whose committed document is not the one they generate, an ignore without
+# a ruling or a reason, and a ruling on an advisory nothing ignores or on a crate version Cargo.lock
+# does not hold.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: vex-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  vex:
+    name: vex check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --package libra-vex-generator --locked -- check

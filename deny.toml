@@ -65,6 +65,10 @@ yanked = "deny"
 unmaintained = "all"
 # Every entry states what it is, why it is tolerable, and what would let it be removed.
 #
+# Each ignore needs a ruling in `.vex/rulings.toml`, and its reason is the impact statement the
+# image's OpenVEX document repeats, so it says why the image is not affected. After changing either,
+# regenerate the document: `cargo run -p libra-vex-generator -- generate`.
+#
 # The first is an "unmaintained" advisory rather than a vulnerability. `proc-macro-error` is a
 # build-time dependency of `static-automata-macros`, reached through jsonld -> jsonld-core ->
 # langtag -> static-automata. It runs inside the compiler and does not ship in the binary. Exit
