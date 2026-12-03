@@ -1914,6 +1914,7 @@ name = "libra-linked-entity-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "jstrict",
  "libra-json-body",
  "libra-ngsi-ld-operation",
@@ -1955,6 +1956,7 @@ name = "libra-ngsi-ld-operation-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "libra-ngsi-ld-operation",
  "libra-problem-details",
  "thiserror 2.0.21",
@@ -1981,6 +1983,7 @@ name = "libra-ngsi-ld-query-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "libra-ngsi-ld-query",
  "libra-problem-details",
  "thiserror 2.0.21",

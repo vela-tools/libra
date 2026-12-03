@@ -350,7 +350,8 @@ where
 mod tests {
     use super::*;
     use crate::{credential::FingerprintKey, request_id::REQUEST_ID_HEADER};
-    use axum::{body::Body, http::header::AUTHORIZATION};
+    use axum::body::Body;
+    use http::header::AUTHORIZATION;
     use libra_log_capture::{Emitted, Kind, captured};
     use pretty_assertions::assert_eq;
     use tracing::Level;

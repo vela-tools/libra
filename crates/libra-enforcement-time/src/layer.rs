@@ -20,9 +20,9 @@ use crate::{
 };
 use axum::{
     extract::Request,
-    http::request::Parts,
     response::{IntoResponse, Response},
 };
+use http::request::Parts;
 use jiff::Timestamp;
 use libra_linked_entity_layer::servable::requested;
 use libra_ngsi_ld_operation::{resource::Resource, target::EntityTarget};
@@ -287,7 +287,7 @@ mod tests {
             async move {
                 *uri.lock().unwrap_or_else(PoisonError::into_inner) = request.uri().to_string();
 
-                let bytes = request.into_body().collect().await.map(http_body_util::Collected::to_bytes).unwrap_or_default();
+                let bytes = request.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
                 *body.lock().unwrap_or_else(PoisonError::into_inner) = String::from_utf8_lossy(&bytes).into_owned();
 
                 Ok(match answer {
@@ -342,12 +342,7 @@ mod tests {
     }
 
     async fn body_json(response: Response) -> Value {
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .map(http_body_util::Collected::to_bytes)
-            .unwrap_or_default();
+        let bytes = response.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
 
         parse(&bytes).unwrap_or(Value::Null)
     }

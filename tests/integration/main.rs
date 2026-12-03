@@ -1,5 +1,3 @@
-#![expect(clippy::expect_used, clippy::panic, reason = "panicking is how a test harness reports a failure")]
-
 //! Libra end to end: the binary cargo just built, a real context broker, and signed tokens.
 //!
 //! Every crate here has its own tests and they all pass in isolation. What they cannot show is that

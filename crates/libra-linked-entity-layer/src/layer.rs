@@ -7,9 +7,9 @@
 
 use axum::{
     extract::Request,
-    http::request::Parts,
     response::{IntoResponse, Response},
 };
+use http::request::Parts;
 use jstrict::Value;
 use libra_json_body::request_body::RequestBody;
 use libra_ngsi_ld_operation::{
@@ -176,7 +176,7 @@ mod tests {
             let body = Arc::clone(&body);
             async move {
                 *requested.lock().unwrap_or_else(PoisonError::into_inner) = request.extensions().get::<LinkedEntityRequest>().cloned();
-                let bytes = request.into_body().collect().await.map(http_body_util::Collected::to_bytes).unwrap_or_default();
+                let bytes = request.into_body().collect().await.map_or_default(http_body_util::Collected::to_bytes);
                 *body.lock().unwrap_or_else(PoisonError::into_inner) = bytes.to_vec();
 
                 Ok(Response::new(Body::empty()))

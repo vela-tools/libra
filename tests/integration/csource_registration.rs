@@ -82,15 +82,12 @@ fn seed_both(stack: &Endpoints) -> (String, String) {
 
 /// The registrations of a listing among `seeded`, by identifier.
 fn listed<'answer>(answer: &'answer Value, seeded: &[&str]) -> Vec<&'answer Value> {
-    answer
-        .as_array()
-        .map(|registrations| {
-            registrations
-                .iter()
-                .filter(|registration| registration.get("id").and_then(Value::as_str).is_some_and(|id| seeded.contains(&id)))
-                .collect()
-        })
-        .unwrap_or_default()
+    answer.as_array().map_or_default(|registrations| {
+        registrations
+            .iter()
+            .filter(|registration| registration.get("id").and_then(Value::as_str).is_some_and(|id| seeded.contains(&id)))
+            .collect()
+    })
 }
 
 /// Reads through the proxy and reports the status and the body.

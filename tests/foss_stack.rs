@@ -1,5 +1,3 @@
-#![expect(clippy::expect_used, reason = "panicking is how a test harness reports a failure")]
-
 //! The request path, assembled and exercised end to end.
 //!
 //! Every crate in this stack has its own tests, and they all pass in isolation. What they cannot

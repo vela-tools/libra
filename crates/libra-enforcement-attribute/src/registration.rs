@@ -12,7 +12,8 @@ use crate::{
     error::FilterError,
     request::{allows, terms_in},
 };
-use axum::{extract::Request, http::header::ACCEPT_ENCODING, response::Response};
+use axum::{extract::Request, response::Response};
+use http::header::ACCEPT_ENCODING;
 use jstrict::{Value, object::Object};
 use libra_json_body::request_body::RequestBody;
 use libra_jsonld_term_expansion::resolved::ResolvedContext;

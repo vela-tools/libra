@@ -12,7 +12,8 @@ use crate::{
     error::ScopeError,
     filtering::judge_entity,
 };
-use axum::{extract::Request, http::header::ACCEPT_ENCODING, response::Response};
+use axum::{extract::Request, response::Response};
+use http::header::ACCEPT_ENCODING;
 use jstrict::Value;
 use libra_enforcement_member::location::Location;
 use libra_entity_preflight::preflight::Preflight;

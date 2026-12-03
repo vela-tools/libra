@@ -208,8 +208,7 @@ fn response(canned: &CannedResponse) -> String {
     let encoding = canned
         .content_encoding
         .as_ref()
-        .map(|encoding| format!("Content-Encoding: {encoding}\r\n"))
-        .unwrap_or_default();
+        .map_or_default(|encoding| format!("Content-Encoding: {encoding}\r\n"));
 
     format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{encoding}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}",

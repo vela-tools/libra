@@ -1,5 +1,3 @@
-#![expect(clippy::expect_used, clippy::panic, reason = "panicking is how a test harness reports a failure")]
-
 //! Every NGSI-LD operation against every policy outcome: a deny, an unrestricted allow, and an allow
 //! carrying each restriction.
 //!

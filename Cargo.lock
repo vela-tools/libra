@@ -2515,6 +2515,7 @@ dependencies = [
  "derive_more",
  "hex",
  "hmac",
+ "http",
  "jiff 1.1.0",
  "libra-log-capture",
  "libra-policy-model",
@@ -2803,6 +2804,7 @@ name = "libra-hardening"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "http-body-util",
  "libra-config",
  "libra-problem-details",
@@ -2969,6 +2971,7 @@ name = "libra-identity-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "libra-audit",
  "libra-identity-authenticator",
  "libra-policy-model",
@@ -3076,6 +3079,7 @@ name = "libra-linked-entity-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "http-body-util",
  "jstrict",
  "libra-json-body",
@@ -3180,6 +3184,7 @@ name = "libra-ngsi-ld-operation-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "libra-ngsi-ld-operation",
  "libra-problem-details",
  "pretty_assertions",
@@ -3210,6 +3215,7 @@ name = "libra-ngsi-ld-query-layer"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "libra-ngsi-ld-query",
  "libra-problem-details",
  "pretty_assertions",
@@ -3387,6 +3393,7 @@ name = "libra-registration-disclosure"
 version = "1.0.0-beta.1"
 dependencies = [
  "axum",
+ "http",
  "http-body-util",
  "libra-ngsi-ld-operation-layer",
  "libra-ngsi-ld-registration",
