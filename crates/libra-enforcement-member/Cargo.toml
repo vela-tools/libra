@@ -17,15 +17,15 @@ libra-ngsi-ld-operation.workspace = true
 libra-ngsi-ld-query.workspace = true
 libra-response-json.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
-http = "1.5.0"
-jstrict = "0.16.0"
+http = "1.6.0"
+jstrict = "0.16.2"
 thiserror = "2.0.21"
 
 [dev-dependencies]
 libra-jsonld-term-expansion.workspace = true
 pretty_assertions = "1.4.1"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
-url = "2.5.8"
+url = "2.5.9"
 
 [lints]
 workspace = true

@@ -14,10 +14,10 @@ publish.workspace = true
 # hash-flooding resistant.
 derive_more = { version = "2.1.1", features = ["display"] }
 futures = "0.3.34"
-iri-rs = { version = "3.4.1", features = ["static"] }
-jsonld = { version = "=0.26.0", features = ["ahash"] }
-jstrict = "0.16.0"
-rdfx = "0.24.0"
+iri-rs = { version = "4.1.1", features = ["static"] }
+jsonld = { version = "0.28.0", features = ["ahash"] }
+jstrict = "0.16.2"
+rdfx = "0.25.0"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 

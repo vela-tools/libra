@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 libra-config.workspace = true
 libra-policy-model.workspace = true
-http = "1.5.0"
+http = "1.6.0"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 

@@ -215,11 +215,9 @@ impl ResolvedContext {
     /// caller holding it must refuse the request: a name that expands to another IRI, or to none,
     /// is a name the broker may read as a different attribute than the one Libra meant.
     ///
-    /// A caller's context can make both fail. A term starting with `@` is preferred whenever it is
-    /// the shortest candidate, and expands to nothing, since JSON-LD 1.1 reserves the shape for
-    /// keywords. An IRI such as `ex:speed` reads as a compact IRI under a JSON-LD 1.0 processor once
-    /// the context defines a term `ex`, so it is ambiguous between the versions and refused by
-    /// [`ResolvedContext::expand`].
+    /// A caller's context can make both fail. An IRI such as `ex:speed` reads as a compact IRI under
+    /// a JSON-LD 1.0 processor once the context defines a term `ex`, so it is ambiguous between the
+    /// versions and refused by [`ResolvedContext::expand`].
     #[must_use]
     pub fn compact(&self, iri: &ExpandedIri) -> Option<Term> {
         let selected = IriBuf::new(iri.as_str().to_owned()).ok().and_then(|parsed| {
@@ -420,14 +418,16 @@ mod tests {
     }
 
     #[test]
-    fn an_iri_whose_shortest_term_is_keyword_shaped_stays_an_iri_and_expands_back() {
-        // `@x` is the shortest term for the IRI, and a term of a keyword's shape expands to nothing.
+    fn a_keyword_shaped_term_is_never_the_name_an_iri_compacts_to() {
+        // `@x` would be the shortest term for the IRI, but JSON-LD 1.1 reserves the shape for
+        // keywords, so the context never defines it and the IRI compacts to a term that reads back.
         let context = ResolvedContext::from_json(r#"{"@x":"https://e.test/","Vv":"https://e.test/"}"#).unwrap();
         let iri = ExpandedIri::new("https://e.test/");
 
         let compacted = context.compact(&iri);
 
-        assert_eq!(compacted, Some(Term::new("https://e.test/")));
+        assert_eq!(compacted, Some(Term::new("Vv")));
+        assert_eq!(context.expand(&Term::new("Vv")), Some(iri));
     }
 
     #[test]

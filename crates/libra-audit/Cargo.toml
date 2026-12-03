@@ -15,14 +15,14 @@ crypto-common = "0.2.2"
 derive_more = { version = "2.1.1", features = ["display", "from"] }
 hex = "0.4.3"
 hmac = "0.13.0"
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_with = { version = "3.24.0", default-features = false, features = ["macros", "std"] }
-sha2 = "0.11.1"
+serde_with = { version = "3.25.0", default-features = false, features = ["macros", "std"] }
+sha2 = "0.11.3"
 strum = { version = "0.28.0", features = ["derive"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
-uuid = "1.29.0"
+uuid = "1.29.3"
 
 [dev-dependencies]
 libra-log-capture.workspace = true

@@ -10,8 +10,8 @@ publish.workspace = true
 
 [dependencies]
 axum = "0.8.9"
-hyper = "1.12.0"
-iri-rs = { version = "3.4.1", features = ["static"] }
+hyper = "1.13.0"
+iri-rs = { version = "4.1.1", features = ["static"] }
 problem_details = { version = "0.11.0", features = ["axum"] }
 thiserror = "2.0.21"
 tower = { version = "0.5.3", features = ["timeout", "util"] }

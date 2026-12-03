@@ -45,15 +45,15 @@ libra-registration-disclosure.workspace = true
 libra-tenant-layer.workspace = true
 libra-upstream-deadlines.workspace = true
 axum = "0.8.9"
-hyper = { version = "1.12.0", features = ["http1", "http2", "server"] }
+hyper = { version = "1.13.0", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.21", features = ["server-auto", "server-graceful", "service", "tokio"] }
-jiff = { version = "0.2.38", default-features = false, features = ["std"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "request-id", "trace", "util", "uuid"] }
 tracing = "0.1.44"
-url = "2.5.8"
+url = "2.5.9"
 
 [dev-dependencies]
 libra-log-capture.workspace = true

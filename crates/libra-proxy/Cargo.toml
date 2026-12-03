@@ -16,14 +16,14 @@ libra-tenant.workspace = true
 libra-via-pseudonym.workspace = true
 axum = "0.8.9"
 derive_more = { version = "2.1.1", features = ["display"] }
-http = "1.5.0"
+http = "1.6.0"
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "http2", "tls12", "webpki-roots"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "http2", "tokio"] }
-rustls = { version = "0.23.46", features = ["aws_lc_rs"] }
+rustls = { version = "0.23.47", features = ["aws_lc_rs"] }
 thiserror = "2.0.21"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
-url = "2.5.8"
+url = "2.5.9"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

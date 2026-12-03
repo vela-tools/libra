@@ -272,6 +272,9 @@ fn context_links(headers: &[&str]) -> Result<Vec<IriRefBuf>, ContextError> {
 fn context_error_from(error: ProcessingFailure<ContextError>) -> ContextError {
     match error {
         ProcessingFailure::ContextLoadingFailed(failure) => failure.source,
+        // An error met while defining a term arrives wrapped with the term's name. Classify it by
+        // the error itself, so a context that failed to load is still reported as one.
+        ProcessingFailure::TermDefinition { error: cause, .. } => context_error_from(*cause),
         ProcessingFailure::InvalidContextNullification
         | ProcessingFailure::LoadingDocumentFailed
         | ProcessingFailure::ProcessingModeConflict
@@ -291,7 +294,7 @@ fn context_error_from(error: ProcessingFailure<ContextError>) -> ContextError {
         | ProcessingFailure::InvalidContainerMapping
         | ProcessingFailure::InvalidScopedContext
         | ProcessingFailure::ProtectedTermRedefinition
-        | ProcessingFailure::ContextExtractionFailed(_)
+        | ProcessingFailure::ContextExtractionFailed { .. }
         | ProcessingFailure::RecursiveContextInclusion
         | ProcessingFailure::ContextOverflow
         | ProcessingFailure::ForbiddenVocab => ContextError::MalformedBodyContext { reason: error.to_string() },
