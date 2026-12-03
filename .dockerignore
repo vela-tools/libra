@@ -4,3 +4,4 @@
 docs/
 target/
 rust-toolchain.toml
+.vex/
