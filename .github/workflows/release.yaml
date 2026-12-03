@@ -49,12 +49,29 @@ jobs:
       - name: Stage the VEX document
         run: cp .vex/libra.openvex.json dist/libra.openvex.json
 
+      # The notes run from the previous stable release, so a pre-release lists everything the stable
+      # release it leads up to will, and a stable release folds in the pre-releases before it.
+      - name: Resolve the release notes range
+        id: notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          range=""
+          if previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "${TAG}^" 2>/dev/null)"; then
+            range="${previous}..${TAG}"
+          fi
+          echo "range=${range}" >> "$GITHUB_OUTPUT"
+
       - name: Generate release notes
         id: changelog
         uses: orhun/git-cliff-action@v4
+        env:
+          GIT_CLIFF_TAG: ${{ github.ref_name }}
         with:
           config: cliff.toml
-          args: --current --strip all
+          version: v2.14.2
+          args: ${{ steps.notes.outputs.range }} --strip all
 
       # Until the first stable release, the newest pre-release is published as a full release and
       # made latest, so the repository sidebar shows it; docker.yaml tags its image `latest` by the
