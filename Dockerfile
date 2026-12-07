@@ -58,7 +58,7 @@ FROM chef AS rootfs
 RUN mkdir -p /rootfs/etc/libra/policies /rootfs/var/lib/libra
 
 # glibc, libgcc_s, CA certificates and time zone data. No shell, no package manager.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea AS runtime
 
 # The key store and the policy directory belong to the user Libra runs as, never to root: whoever
 # can write either one decides who gets in.
