@@ -23,9 +23,9 @@ libra-policy-store.workspace = true
 libra-problem-details.workspace = true
 libra-tenant.workspace = true
 axum = "0.8.9"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 libra-log-capture.workspace = true
@@ -34,7 +34,7 @@ libra-jsonld-context.workspace = true
 http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 url = "2.5.9"
 
 [lints]

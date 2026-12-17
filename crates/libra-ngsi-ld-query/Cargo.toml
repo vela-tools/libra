@@ -12,16 +12,16 @@ publish.workspace = true
 libra-jsonld-term-expansion.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
 http = "1.6.0"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 jstrict = "0.16.2"
 percent-encoding = "2.3.2"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [lints]
 workspace = true

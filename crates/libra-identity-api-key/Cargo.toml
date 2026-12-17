@@ -11,8 +11,8 @@ publish.workspace = true
 [dependencies]
 bs58 = { version = "0.5.1", features = ["check"] }
 derive_more = { version = "2.1.1", features = ["display"] }
-getrandom = "0.4.3"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+getrandom = "0.4.4"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 secrecy = "0.10.3"
 sha2 = "0.11.3"
 subtle = "2.6.1"

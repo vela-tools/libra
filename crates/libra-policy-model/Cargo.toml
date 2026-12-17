@@ -14,8 +14,8 @@ libra-ngsi-ld-operation.workspace = true
 libra-ngsi-ld-query.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
 iri-rs = { version = "4.1.1", features = ["serde"] }
-jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
-serde = { version = "1.0.229", features = ["derive"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+serde = { version = "1.0.230", features = ["derive"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
@@ -24,7 +24,7 @@ ulid = { version = "3.0.0", default-features = false }
 [dev-dependencies]
 http = "1.6.0"
 pretty_assertions = "1.4.1"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 
 [lints]
 workspace = true

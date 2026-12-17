@@ -13,14 +13,14 @@ libra-identity-api-key.workspace = true
 libra-identity-authenticator.workspace = true
 libra-identity-key-store.workspace = true
 libra-policy-model.workspace = true
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
-tracing = "0.1.44"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+tracing = "0.1.45"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 secrecy = "0.10.3"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

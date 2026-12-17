@@ -12,8 +12,8 @@ publish.workspace = true
 libra-jsonld-term-expansion.workspace = true
 libra-policy-model.workspace = true
 libra-policy-store.workspace = true
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
-tracing = "0.1.44"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+tracing = "0.1.45"
 
 [dev-dependencies]
 libra-ngsi-ld-query.workspace = true

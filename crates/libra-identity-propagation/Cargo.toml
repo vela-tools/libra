@@ -15,7 +15,7 @@ libra-policy-model.workspace = true
 libra-tenant.workspace = true
 axum = "0.8.9"
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

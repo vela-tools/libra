@@ -29,7 +29,7 @@ http = "1.6.0"
 jstrict = "0.16.2"
 thiserror = "2.0.21"
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = "2.5.9"
 
 [dev-dependencies]
@@ -38,7 +38,7 @@ libra-jsonld-term-expansion.workspace = true
 libra-ngsi-ld-representation-layer.workspace = true
 http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 wiremock = "0.6.5"
 
 [lints]

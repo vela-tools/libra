@@ -11,9 +11,9 @@ publish.workspace = true
 [dependencies]
 libra-config.workspace = true
 thiserror = "2.0.21"
-tracing = "0.1.44"
-tracing-appender = "0.2.5"
-tracing-subscriber = { version = "0.3.23", features = ["json"] }
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

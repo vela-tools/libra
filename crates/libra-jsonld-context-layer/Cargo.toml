@@ -17,7 +17,7 @@ axum = "0.8.9"
 http-body-util = "0.1.5"
 jstrict = "0.16.2"
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 libra-config.workspace = true
@@ -25,7 +25,7 @@ futures = "0.3.34"
 http = "1.6.0"
 iri-rs = "4.1.1"
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 url = "2.5.9"
 
 [lints]

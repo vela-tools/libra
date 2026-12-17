@@ -15,21 +15,21 @@ crypto-common = "0.2.2"
 derive_more = { version = "2.1.1", features = ["display", "from"] }
 hex = "0.4.3"
 hmac = "0.13.0"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
-serde = { version = "1.0.229", features = ["derive"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_with = { version = "3.25.0", default-features = false, features = ["macros", "std"] }
 sha2 = "0.11.3"
 strum = { version = "0.28.0", features = ["derive"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 uuid = "1.29.3"
 
 [dev-dependencies]
 libra-log-capture.workspace = true
 http = "1.6.0"
 pretty_assertions = "1.4.1"
-serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [lints]
 workspace = true
