@@ -5,7 +5,9 @@
 //! they were attributes stripped every registration bare under a `pick` and refused every
 //! registration write. What a registration says about attributes is in the `propertyNames` and
 //! `relationshipNames` of its `RegistrationInfo` objects (5.2.10), and that is what this restriction
-//! narrows: forbidden names are removed from an answer, and a write may name only allowed ones.
+//! narrows: forbidden names are removed from an answer, and a write may register only allowed
+//! ones. A `RegistrationInfo` that names no attribute registers every attribute, so a write holding
+//! one is refused.
 
 use crate::{
     document,
@@ -21,7 +23,7 @@ use libra_ngsi_ld_operation::{operation::Mode, resource::Resource};
 use libra_ngsi_ld_query::{parameter_name::ParameterName, parameters::QueryParameters};
 use libra_ngsi_ld_query_layer::parsed::parameters;
 use libra_ngsi_ld_registration::{
-    attribute_names::{attribute_names, retain_names},
+    attribute_names::{Attributes, attribute_names, retain_names},
     registration::{Visibility, for_each_registration},
 };
 use libra_policy_model::attribute::CompiledAttributeRestriction;
@@ -36,7 +38,7 @@ struct Withheld;
 ///
 /// A read is sent without `Accept-Encoding`, because its answer is filtered and a compressed body
 /// cannot be, and an `attrs` filter (NGSI-LD 5.10.2) naming a forbidden attribute is refused: which
-/// registrations come back says which sources provide it. A write must name only allowed
+/// registrations come back says which sources provide it. A write must register only allowed
 /// attributes.
 ///
 /// # Errors
@@ -79,15 +81,23 @@ fn check_attribute_filter(parameters: &QueryParameters, restriction: &CompiledAt
     Ok(())
 }
 
-/// Refuses a registration, or an update fragment of one, that names a forbidden attribute.
+/// Refuses a registration, or an update fragment of one, that registers a forbidden attribute.
+///
+/// A `RegistrationInfo` that names no attribute registers every attribute, the forbidden ones
+/// among them.
 ///
 /// # Errors
 ///
 /// Returns [`FilterError::AttributeDenied`] for the first forbidden name,
+/// [`FilterError::RegistrationDenied`] for a registration of every attribute,
 /// [`FilterError::Unresolvable`] for a name the request's context cannot expand, and
 /// [`FilterError::UnreadableRegistration`] for `information` that cannot be read.
 pub fn check_write(registration: &Object, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<(), FilterError> {
-    for name in attribute_names(registration)? {
+    let Attributes::Named(names) = attribute_names(registration)? else {
+        return Err(FilterError::RegistrationDenied);
+    };
+
+    for name in names {
         if !allows(restriction, &name, context)? {
             return Err(FilterError::AttributeDenied { attribute: name });
         }
@@ -239,6 +249,19 @@ mod tests {
         );
         assert_eq!(check(&registration(&["speed"])), Ok(()));
         assert_eq!(check(&json!({ "endpoint": "http://elsewhere.test" })), Ok(()), "a fragment naming no attribute");
+    }
+
+    #[test]
+    fn a_write_registering_every_attribute_is_refused() {
+        let names_none = json!({ "id": "urn:r:1", "type": "ContextSourceRegistration", "endpoint": "http://source.test",
+            "information": [{ "entities": [{ "type": "Vehicle" }] }] });
+
+        for restriction in [restricted(AttributeAction::Omit, &["location"]), restricted(AttributeAction::Pick, &["speed"])] {
+            assert_eq!(
+                check_write(names_none.as_object().expect("an object"), &restriction, &context()),
+                Err(FilterError::RegistrationDenied)
+            );
+        }
     }
 
     #[test]

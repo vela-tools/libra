@@ -35,27 +35,40 @@ pub struct Retained {
     pub visibility: Visibility,
 }
 
-/// Every attribute name a registration, or an update fragment of one, registers.
+/// The attributes a registration registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attributes {
+    /// These attributes, and no other, as authored.
+    Named(Vec<Term>),
+    /// Every attribute: some `RegistrationInfo` names no property and no relationship, so it
+    /// matches a query for any attribute its entities have (NGSI-LD 5.12).
+    Every,
+}
+
+/// The attributes a registration, or an update fragment of one, registers.
 ///
-/// A registration without `information` registers no name; whether it may be written without one is
-/// the broker's to decide.
+/// Every `RegistrationInfo` contributes its `propertyNames` and `relationshipNames`. One that names
+/// no attribute makes the answer [`Attributes::Every`]. A registration without `information`
+/// registers no name; whether it may be written without one is the broker's to decide.
 ///
 /// # Errors
 ///
 /// Returns [`Unreadable`] when `information` is not a list of objects, a name list holds anything
 /// but names, or a member it reads is named twice.
-pub fn attribute_names(registration: &Object) -> Result<Vec<Term>, Unreadable> {
+pub fn attribute_names(registration: &Object) -> Result<Attributes, Unreadable> {
     let Some(information) = objects(
         unique(registration, INFORMATION_MEMBER)?,
         "its information is not a list of RegistrationInfo objects",
     )?
     else {
-        return Ok(Vec::new());
+        return Ok(Attributes::Named(Vec::new()));
     };
 
     let mut names = Vec::new();
 
     for info in information {
+        let named_before = names.len();
+
         for list in Names::iter() {
             match unique(info, list.as_str())? {
                 None | Some(Value::Null) => {}
@@ -68,9 +81,13 @@ pub fn attribute_names(registration: &Object) -> Result<Vec<Term>, Unreadable> {
                 Some(Value::Boolean(_) | Value::Number(_) | Value::Object(_)) => return Err(UNREADABLE_NAMES),
             }
         }
+
+        if names.len() == named_before {
+            return Ok(Attributes::Every);
+        }
     }
 
-    Ok(names)
+    Ok(Attributes::Named(names))
 }
 
 /// Removes the attribute names `allows` refuses from every `RegistrationInfo` of a registration.
@@ -310,9 +327,12 @@ mod tests {
 
         assert_eq!(
             attribute_names(registration.as_object().unwrap()),
-            Ok(vec![Term::new("speed"), Term::new("location"), Term::new("owner")])
+            Ok(Attributes::Named(vec![Term::new("speed"), Term::new("location"), Term::new("owner")]))
         );
-        assert_eq!(attribute_names(json!({ "endpoint": "http://x.test" }).as_object().unwrap()), Ok(Vec::new()));
+        assert_eq!(
+            attribute_names(json!({ "endpoint": "http://x.test" }).as_object().unwrap()),
+            Ok(Attributes::Named(Vec::new()))
+        );
         assert!(attribute_names(json!({ "information": [{ "propertyNames": [1] }] }).as_object().unwrap()).is_err());
         assert_eq!(
             attribute_names(
@@ -321,6 +341,26 @@ mod tests {
                     .unwrap()
             ),
             Err(REPEATED_MEMBER)
+        );
+    }
+
+    #[test]
+    fn an_info_that_names_no_attribute_registers_every_attribute() {
+        for info in [
+            json!({ "entities": [{ "type": "Vehicle" }] }),
+            json!({ "entities": [{ "type": "Vehicle" }], "propertyNames": null, "relationshipNames": null }),
+            json!({ "entities": [{ "type": "Vehicle" }], "propertyNames": [] }),
+            json!({}),
+        ] {
+            let registration = json!({ "information": [{ "propertyNames": ["speed"] }, info] });
+
+            assert_eq!(attribute_names(registration.as_object().unwrap()), Ok(Attributes::Every), "{registration}");
+        }
+
+        assert_eq!(
+            attribute_names(json!({ "information": { "entities": [{ "type": "Vehicle" }] } }).as_object().unwrap()),
+            Ok(Attributes::Every),
+            "an info compacted out of its array"
         );
     }
 }

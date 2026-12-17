@@ -103,6 +103,13 @@ pub enum FilterError {
     #[error(transparent)]
     Body(#[from] DocumentError),
 
+    /// A context source registration a write names registers every attribute.
+    ///
+    /// A `RegistrationInfo` that names no property and no relationship matches a query for any
+    /// attribute (NGSI-LD 5.12), and every attribute restriction withholds at least one.
+    #[error("the context source registration registers every attribute, which this policy does not allow")]
+    RegistrationDenied,
+
     /// A context source registration in the request body could not be read.
     #[error(transparent)]
     UnreadableRegistration(#[from] Unreadable),
@@ -158,6 +165,7 @@ impl FilterError {
             | Self::ContextSourceSubscriptionDenied
             | Self::SubscriptionsRefused
             | Self::WholeEntityRefused
+            | Self::RegistrationDenied
             | Self::LinkedEntity(LinkedEntityError::Refused(_)) => Problem::Forbidden(self.to_string()),
             Self::Unresolvable { .. }
             | Self::Inexpressible

@@ -106,8 +106,8 @@ const SUBSCRIPTION: &str =
 const SUBSCRIPTIONS: &str =
     r#"[{"id":"urn:ngsi-ld:Subscription:1","type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"endpoint":{"uri":"http://notify.test"}}}]"#;
 const SUBSCRIPTION_PATCH: &str = r#"{"notification":{"endpoint":{"uri":"http://notify.test"}}}"#;
-const REGISTRATION: &str = r#"{"id":"urn:ngsi-ld:ContextSourceRegistration:1","type":"ContextSourceRegistration","information":[{"entities":[{"type":"Vehicle"}]}],"scope":"/Allowed/a","endpoint":"http://source.test"}"#;
-const REGISTRATIONS: &str = r#"[{"id":"urn:ngsi-ld:ContextSourceRegistration:1","type":"ContextSourceRegistration","information":[{"entities":[{"type":"Vehicle"}]}],"scope":"/Allowed/a","endpoint":"http://source.test"}]"#;
+const REGISTRATION: &str = r#"{"id":"urn:ngsi-ld:ContextSourceRegistration:1","type":"ContextSourceRegistration","information":[{"entities":[{"type":"Vehicle"}],"propertyNames":["speed"]}],"scope":"/Allowed/a","endpoint":"http://source.test"}"#;
+const REGISTRATIONS: &str = r#"[{"id":"urn:ngsi-ld:ContextSourceRegistration:1","type":"ContextSourceRegistration","information":[{"entities":[{"type":"Vehicle"}],"propertyNames":["speed"]}],"scope":"/Allowed/a","endpoint":"http://source.test"}]"#;
 const REGISTRATION_PATCH: &str = r#"{"endpoint":"http://source.test"}"#;
 const CSOURCE_SUBSCRIPTION: &str =
     r#"{"id":"urn:ngsi-ld:Subscription:2","type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"endpoint":{"uri":"http://notify.test"}}}"#;

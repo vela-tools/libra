@@ -203,3 +203,34 @@ fn an_attribute_restriction_narrows_the_names_a_registration_lists() {
     );
     assert_eq!(answer.pointer("/information/0/propertyNames"), Some(&json!(["speed"])), "{answer}");
 }
+
+#[test]
+fn an_attribute_restriction_refuses_a_registration_that_names_no_attribute() {
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
+    let proxy = Proxy::start(&ProxySettings::new(
+        &stack,
+        &policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]"),
+    ));
+    let names = |information: Value| {
+        json!({
+            "id": unique_id("ContextSourceRegistration"),
+            "type": "ContextSourceRegistration",
+            "endpoint": "http://source.test",
+            "information": information
+        })
+    };
+
+    // An info that names no attribute matches a query for any of them, `location` included.
+    assert_eq!(
+        create_through(&proxy, &names(json!([{ "entities": [{ "type": "Vehicle" }] }]))),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        create_through(&proxy, &names(json!([{ "entities": [{ "type": "Vehicle" }], "propertyNames": null }]))),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        create_through(&proxy, &names(json!([{ "entities": [{ "type": "Vehicle" }], "propertyNames": ["speed"] }]))),
+        StatusCode::CREATED
+    );
+}
