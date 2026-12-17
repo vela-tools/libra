@@ -1,8 +1,9 @@
 //! Leak surfaces, exercised end to end. Each test sends a request that could disclose something
 //! the caller's policy withholds, and asserts what does and does not leave Libra.
 
+use crate::{divergence, group};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -21,7 +22,7 @@ const TENANT: &str = "gardens";
 /// the body Libra actually forwarded.
 #[test]
 fn a_subscription_is_narrowed_to_the_attribute_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SUBSCRIPTIONS);
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
 
     let policies = r#"
@@ -98,7 +99,7 @@ attributes = ["location"]
 /// restriction. This probe points Libra at an origin that does exactly that.
 #[test]
 fn a_collection_response_is_re_filtered_against_the_scope_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SCOPE_RESTRICTION);
     let collection = r#"[
         {"id":"urn:ngsi-ld:Garden:in","type":"Garden","scope":"/Madrid/Gardens/Retiro"},
         {"id":"urn:ngsi-ld:Garden:out","type":"Garden","scope":"/Barcelona/Parks/Guell"}
@@ -220,7 +221,7 @@ fn forwarded_scopes(origin: &Origin, status: StatusCode) -> Vec<String> {
 /// notify on entities outside it.
 #[test]
 fn a_subscription_scope_is_narrowed_to_the_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SUBSCRIPTIONS);
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
     let proxy = madrid_subscriber(&stack, &origin);
 
@@ -241,7 +242,7 @@ fn a_subscription_scope_is_narrowed_to_the_restriction() {
 /// reads a second scope that does not.
 #[test]
 fn a_comma_disjunction_in_a_subscription_scope_is_narrowed_to_the_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SUBSCRIPTIONS);
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
     let proxy = madrid_subscriber(&stack, &origin);
 
@@ -261,7 +262,7 @@ fn a_comma_disjunction_in_a_subscription_scope_is_narrowed_to_the_restriction() 
 /// with the restriction added beside them.
 #[test]
 fn a_subscription_scope_outside_the_restriction_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SUBSCRIPTIONS);
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
     let proxy = madrid_subscriber(&stack, &origin);
 
@@ -273,7 +274,7 @@ fn a_subscription_scope_outside_the_restriction_is_refused() {
 /// the restriction is refused rather than forwarded, so it can never notify on that type out of band.
 #[test]
 fn a_subscription_selecting_a_forbidden_type_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::SUBSCRIPTIONS);
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
 
     let policies = r#"
@@ -325,12 +326,12 @@ allowed = ["Vehicle"]
 /// metadata-index narrowing in `libra-enforcement-type`.
 #[test]
 fn the_types_index_is_narrowed_to_the_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
     create(
         &stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Vehicle"),
             "type": "Vehicle"
         }),
@@ -339,7 +340,7 @@ fn the_types_index_is_narrowed_to_the_restriction() {
         &stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Device"),
             "type": "Device"
         }),
@@ -386,7 +387,7 @@ allowed = ["Vehicle"]
 /// answer with that type's attribute schema and instance count (NGSI-LD 5.7.7).
 #[test]
 fn a_forbidden_single_type_index_read_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
 
     let policies = r#"
 [[policy]]
@@ -427,13 +428,13 @@ allowed = ["Vehicle"]
 /// carrying a hidden and a visible attribute and reads the index back.
 #[test]
 fn the_attributes_index_omits_a_hidden_attribute_name() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
     let id = unique_id("Vehicle");
     create(
         &stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 1 },
@@ -489,7 +490,7 @@ attributes = ["location"]
 /// query; `?type=Device` returns the Device-source registration.
 #[test]
 fn a_registration_naming_no_forbidden_attribute_is_shown_to_an_attribute_restricted_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
     // A tenant of its own: Scorpio forwards every retrieval by identifier in a tenant to each source
     // registered there that can retrieve, whatever type it registers, so this unreachable source in a
     // shared tenant would fail the reads and pre-flights of every other test in it.
@@ -499,7 +500,7 @@ fn a_registration_naming_no_forbidden_attribute_is_shown_to_an_attribute_restric
     // fixed one collides (409) with a registration left by an earlier run.
     let endpoint = format!("http://other-source.test:9090/{}", unique_id("source"));
     let registration = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "type": "ContextSourceRegistration",
         "information": [ { "entities": [ { "type": "Device" } ] } ],
         "endpoint": endpoint
@@ -556,7 +557,7 @@ attributes = ["location"]
 /// hosted-context index, because context documents are not tenant data.
 #[test]
 fn the_hosted_context_index_is_readable_by_a_restricted_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HOSTED_CONTEXTS);
 
     let policies = r#"
 [[policy]]
@@ -586,6 +587,11 @@ attributes = ["location"]
         .send()
         .expect("the proxy should answer");
 
+    if divergence::has_no_context_api(&stack) {
+        // Libra forwards the read, and the caller gets the broker's error.
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        return;
+    }
     assert!(
         response.status().is_success(),
         "the hosted-context index was not readable: {}",

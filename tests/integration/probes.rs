@@ -1,11 +1,12 @@
 //! Health, readiness and metrics, on the running proxy.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::address, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
 
 #[test]
 fn health_is_served_without_a_token() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
 
     let response = proxy.get("/ngsi-ld/auth/health").send().expect("the proxy should answer");
@@ -15,7 +16,7 @@ fn health_is_served_without_a_token() {
 
 #[test]
 fn readiness_passes_when_the_broker_and_the_keys_are_reachable() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
 
     let response = proxy.get("/ngsi-ld/auth/ready").send().expect("the proxy should answer");
@@ -30,7 +31,7 @@ fn readiness_passes_when_the_broker_and_the_keys_are_reachable() {
 
 #[test]
 fn readiness_fails_when_the_broker_is_unreachable() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     // A port nothing serves. Liveness stays green because the process is fine; readiness is the
     // probe that is supposed to notice, and a gateway that reports ready without a broker behind
     // it takes traffic it can only answer with 502.
@@ -52,7 +53,7 @@ fn readiness_fails_when_the_broker_is_unreachable() {
 
 #[test]
 fn metrics_are_refused_without_a_privileged_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
 
     let anonymous = proxy.get("/ngsi-ld/auth/metrics").send().expect("the proxy should answer");
@@ -68,7 +69,7 @@ fn metrics_are_refused_without_a_privileged_caller() {
 
 #[test]
 fn metrics_are_served_to_a_privileged_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
 
     // The exporter has nothing to say until something has been measured, and the probes are
@@ -90,7 +91,7 @@ fn metrics_are_served_to_a_privileged_caller() {
 
 #[test]
 fn metrics_can_be_opened_to_any_authenticated_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     // The other half of the switch: a deployment that scrapes with an ordinary service account.
     // Worth pinning, because the failure mode of a privilege flag is that it does nothing.
     let settings = ProxySettings {
@@ -110,7 +111,7 @@ fn metrics_can_be_opened_to_any_authenticated_caller() {
 
 #[test]
 fn build_info_is_served_to_a_privileged_caller_and_nobody_else() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::HEALTH_AND_METRICS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
 
     // Which commit a gateway is running decides which known vulnerabilities apply to it, so this is

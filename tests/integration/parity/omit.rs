@@ -4,15 +4,18 @@
 //! representation, while leaving every other member completely deep-equal to the
 //! direct Scorpio response.
 
-use crate::parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, seed_standard_vehicle, unique_tenant};
-use libra_test_harness::{broker::unique_id, identity::token, proxy::Proxy, proxy_settings::ProxySettings};
+use crate::{
+    group,
+    parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, seed_standard_vehicle},
+};
+use libra_test_harness::{broker::unique_id, identity::token, proxy::Proxy, proxy_settings::ProxySettings, stack::BrokerKind};
 use reqwest::StatusCode;
 
 const TENANT: &str = "fleet";
 
 #[test]
 fn an_omit_removes_exactly_the_named_attribute_normalized() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -34,7 +37,7 @@ fn an_omit_removes_exactly_the_named_attribute_normalized() {
 
 #[test]
 fn an_omit_removes_exactly_the_named_attribute_concise() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -56,7 +59,7 @@ fn an_omit_removes_exactly_the_named_attribute_concise() {
 
 #[test]
 fn an_omit_removes_exactly_the_named_attribute_key_values() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -78,7 +81,7 @@ fn an_omit_removes_exactly_the_named_attribute_key_values() {
 
 #[test]
 fn an_omit_in_geojson_removes_the_property_and_the_geometry() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -94,6 +97,11 @@ fn an_omit_in_geojson_removes_the_property_and_the_geometry() {
     assert_eq!(direct_status, StatusCode::OK);
     assert_eq!(proxied_status, StatusCode::OK);
 
+    if stack.kind == BrokerKind::Stellio {
+        // Libra reads an answer by its media type. Stellio's GeoJSON says it is plain JSON, so Libra
+        // reads the feature as an entity and the omitted attribute passes: this test fails there.
+        stack.deviates("labels a GeoJSON answer `application/json`");
+    }
     assert!(
         direct.get("properties").and_then(|p| p.get("location")).is_some(),
         "direct GeoJSON feature must have location in properties"
@@ -113,7 +121,7 @@ fn an_omit_in_geojson_removes_the_property_and_the_geometry() {
 
 #[test]
 fn an_omit_leaves_the_term_in_the_inline_context() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -144,8 +152,8 @@ fn an_omit_leaves_the_term_in_the_inline_context() {
 
 #[test]
 fn an_omit_over_a_collection_removes_the_attribute_from_every_entity() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("collomit");
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let tenant = stack.own_tenant("collomit");
     let id1 = unique_id("Vehicle");
     let id2 = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(&tenant), &id1);

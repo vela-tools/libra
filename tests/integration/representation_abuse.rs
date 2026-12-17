@@ -10,8 +10,9 @@
 //! The gateway-refusal tests run the proxy with strictness on; the filtering tests run it with the
 //! default (forward) config, because filtering does not depend on the strictness setting.
 
+use crate::group;
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -23,9 +24,6 @@ use serde_json::json;
 
 /// The tenant these reads name.
 const TENANT: &str = "gardens";
-
-/// The core context every seeded entity carries.
-const CORE_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld";
 
 /// An unrestricted read restriction, which is all the gateway-refusal tests need: the refusal happens
 /// while resolving the representation, before any restriction would apply.
@@ -80,7 +78,7 @@ fn seed_vehicle(stack: &Endpoints) -> String {
         stack,
         Some(TENANT),
         &json!({
-            "@context": CORE_CONTEXT,
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 42 },
@@ -93,7 +91,7 @@ fn seed_vehicle(stack: &Endpoints) -> String {
 
 #[test]
 fn contradictory_options_shape_tokens_are_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let proxy = strict_proxy(&stack);
 
     // `concise` and `keyValues` are two different shapes; naming both is not a request Libra can
@@ -110,7 +108,7 @@ fn contradictory_options_shape_tokens_are_refused() {
 
 #[test]
 fn options_and_format_disagreement_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let proxy = strict_proxy(&stack);
 
     let response = proxy
@@ -129,7 +127,7 @@ fn options_and_format_disagreement_is_refused() {
 
 #[test]
 fn a_misspelled_option_is_refused_not_ignored() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let proxy = strict_proxy(&stack);
 
     // `keyvalues` is not `keyValues`. A parser that ignores a token it does not recognise would
@@ -146,7 +144,7 @@ fn a_misspelled_option_is_refused_not_ignored() {
 
 #[test]
 fn an_option_ngsi_ld_does_not_define_is_refused_not_ignored() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     // A stand-in that accepts anything, so the refusal can only be the gateway's: some brokers
     // refuse such a token themselves, and others read it as they please.
     let origin = Origin::serving("application/json", "[]");
@@ -173,7 +171,7 @@ fn an_option_ngsi_ld_does_not_define_is_refused_not_ignored() {
 
 #[test]
 fn simplified_is_the_same_representation_as_key_values() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let id = seed_vehicle(&stack);
     let proxy = strict_proxy(&stack);
 
@@ -195,7 +193,7 @@ fn simplified_is_the_same_representation_as_key_values() {
 
 #[test]
 fn an_unproducible_accept_is_406() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let proxy = strict_proxy(&stack);
 
     // Libra produces JSON, JSON-LD and GeoJSON. An `Accept` that names none of them cannot be
@@ -213,7 +211,7 @@ fn an_unproducible_accept_is_406() {
 
 #[test]
 fn a_restricted_read_is_filtered_in_every_representation() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let id = seed_vehicle(&stack);
     let proxy = Proxy::start(&ProxySettings::new(&stack, OMIT_SPEED));
 
@@ -237,7 +235,7 @@ fn a_restricted_read_is_filtered_in_every_representation() {
 
 #[test]
 fn sys_attrs_do_not_reintroduce_a_hidden_attribute() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     let id = seed_vehicle(&stack);
     let proxy = Proxy::start(&ProxySettings::new(&stack, OMIT_SPEED));
 

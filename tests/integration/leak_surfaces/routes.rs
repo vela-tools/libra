@@ -1,29 +1,48 @@
 //! Obscure-API routes and authz-only contracts.
 //!
 //! Evaluates the authorization and disclosure characteristics of non-entity endpoints:
-//! - `/entityMaps` (NGSI-LD 5.x / 1.8+ federated query maps): unverified on Scorpio; forwarded
-//!   under authz-only for unrestricted callers, but refused (403 Forbidden) for type- or
-//!   scope-restricted callers.
+//! - `/entityMaps` (NGSI-LD 5.14, clauses 6.32 and 6.34): forwarded under authz-only for
+//!   unrestricted callers, but refused (403 Forbidden) for type- or scope-restricted callers.
 //! - `/csourceRegistrations` and `/csourceSubscriptions` (NGSI-LD 5.9 - 5.12): forwarded under
 //!   authz-only without type/scope restrictions. A restricted caller's registrations are filtered
 //!   and its registration writes checked; context source
 //!   subscriptions are refused (403 Forbidden) for type- or scope-restricted callers.
 //! - `/jsonldContexts` (NGSI-LD 5.13 hosted JSON-LD contexts): authz-gated.
 
-use crate::parity::harness::unique_tenant;
-use libra_test_harness::{broker::unique_id, identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings};
+use crate::{divergence, group};
+use libra_test_harness::{
+    broker::{SEED_CONTEXT, create, unique_id},
+    identity::token,
+    origin::Origin,
+    proxy::Proxy,
+    proxy_settings::ProxySettings,
+    stack::BrokerKind,
+};
 use reqwest::{StatusCode, blocking::Client};
 use serde_json::json;
 
 /// `GET /entityMaps` is classified by Libra and forwarded to the broker under authz-only when no
-/// type or scope restrictions apply.
+/// type or scope restrictions apply, so the caller gets the broker's own answer.
 ///
-/// The pinned Scorpio broker does not support `/entityMaps` and responds with 405 Method Not
-/// Allowed. Against an Origin stand-in returning an entity map, Libra forwards the request.
+/// NGSI-LD v1.9.1 creates an entity map on `GET /entityMaps/` with the parameters of Query Entities
+/// and answers 201 (clause 6.34). Of the brokers under test, only Andromeda does. Scorpio serves
+/// entity maps at `/entityMap` instead, a path Libra does not classify, and answers the
+/// specification's path with 405. Stellio has no entity maps. Orion-LD only retrieves or deletes
+/// one by identifier. Against an Origin stand-in returning an entity map, Libra forwards the request.
 #[test]
 fn an_unrestricted_caller_forwards_entity_maps() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("entity-maps-fwd");
+    let stack = require_stack!(group::ENTITY_MAPS);
+    let tenant = stack.own_tenant("entity-maps-fwd");
+    // An entity for a broker that serves entity maps to map, which also makes the tenant exist.
+    create(
+        &stack,
+        Some(&tenant),
+        &json!({
+            "@context": SEED_CONTEXT,
+            "id": unique_id("Vehicle"),
+            "type": "Vehicle"
+        }),
+    );
 
     let policies = format!(
         r#"
@@ -44,17 +63,43 @@ effect = "allow"
 
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
-    // Scorpio route classification: verify Libra forwards the request and receives Scorpio's 405.
-    let broker_response = proxy
-        .get("/ngsi-ld/v1/entityMaps")
+    let query = "/ngsi-ld/v1/entityMaps?type=Vehicle";
+    let direct = Client::new()
+        .get(stack.broker_endpoint(query))
+        .header("NGSILD-Tenant", &tenant)
+        .send()
+        .expect("the broker should answer");
+    let direct_status = direct.status();
+    let direct_body = direct.text().unwrap_or_default();
+    let expected = match stack.kind {
+        BrokerKind::Andromeda => StatusCode::CREATED,
+        BrokerKind::Scorpio => {
+            stack.unsupported("served at `/entityMap`, not `/entityMaps` (405)");
+            StatusCode::METHOD_NOT_ALLOWED
+        }
+        BrokerKind::Stellio => {
+            stack.unsupported("no entity maps (404)");
+            StatusCode::NOT_FOUND
+        }
+        BrokerKind::OrionLd => {
+            stack.unsupported("entity maps only by identifier, none created by a query (404)");
+            StatusCode::NOT_FOUND
+        }
+    };
+    assert_eq!(direct_status, expected, "the broker's own answer: {direct_body}");
+
+    let proxied = proxy
+        .get(query)
         .header("NGSILD-Tenant", &tenant)
         .bearer_auth(token("writer"))
         .send()
         .expect("proxy should answer");
+    let proxied_status = proxied.status();
     assert_eq!(
-        broker_response.status(),
-        StatusCode::METHOD_NOT_ALLOWED,
-        "Scorpio rejects collection GET on /entityMaps with 405"
+        proxied_status,
+        direct_status,
+        "Libra forwards the request, so the caller gets the broker's answer: {}",
+        proxied.text().unwrap_or_default()
     );
 
     // Origin contract probe: an upstream entity map passes through for an unrestricted caller.
@@ -85,8 +130,8 @@ effect = "allow"
 /// An entity map read is refused with 403 for a type-restricted caller before reaching the broker.
 #[test]
 fn an_entity_map_read_is_refused_for_a_type_restricted_caller() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("entity-map-type");
+    let stack = require_stack!(group::ENTITY_MAPS);
+    let tenant = stack.own_tenant("entity-map-type");
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:entityMap:1"}"#);
 
     let policies = format!(
@@ -134,8 +179,8 @@ allowed = ["https://uri.etsi.org/ngsi-ld/default-context/Vehicle"]
 /// An entity map read is refused with 403 for a scope-restricted caller before reaching the broker.
 #[test]
 fn an_entity_map_read_is_refused_for_a_scope_restricted_caller() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("entity-map-scope");
+    let stack = require_stack!(group::ENTITY_MAPS);
+    let tenant = stack.own_tenant("entity-map-scope");
     let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:entityMap:1"}"#);
 
     let policies = format!(
@@ -183,12 +228,12 @@ allowed = ["/eu/#"]
 /// `/csourceRegistrations` is governed only by an authz allow when the caller has no type or scope restrictions.
 #[test]
 fn a_registration_read_is_authz_only_without_type_or_scope_restrictions() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("csource-authz");
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
+    let tenant = stack.own_tenant("csource-authz");
 
     let endpoint = format!("http://source-leak.test:9090/{}", unique_id("endpoint"));
     let registration = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "type": "ContextSourceRegistration",
         "information": [ { "entities": [ { "type": "Device" } ] } ],
         "endpoint": endpoint
@@ -246,8 +291,8 @@ attributes = ["location"]
 /// A context source subscription read is refused with 403 for a type-restricted caller.
 #[test]
 fn a_context_source_subscription_read_is_refused_for_a_type_restricted_caller() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("csource-sub-type");
+    let stack = require_stack!(group::CONTEXT_SOURCE_SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("csource-sub-type");
 
     let policies = format!(
         r#"
@@ -284,8 +329,8 @@ allowed = ["https://uri.etsi.org/ngsi-ld/default-context/Vehicle"]
 /// A context source subscription read is refused with 403 for a scope-restricted caller.
 #[test]
 fn a_context_source_subscription_read_is_refused_for_a_scope_restricted_caller() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("csource-sub-scope");
+    let stack = require_stack!(group::CONTEXT_SOURCE_SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("csource-sub-scope");
 
     let policies = format!(
         r#"
@@ -321,21 +366,41 @@ allowed = ["/eu/#"]
 
 /// `GET /jsonldContexts/{id}` is gated by authorization: an authorized read succeeds, whereas an
 /// unauthenticated or unauthorized read is rejected (NGSI-LD 5.13).
+///
+/// The test adds the context it reads straight to the broker (NGSI-LD v1.9.1 clause 6.29), and reads
+/// it by the identifier the broker's `Location` gives. A broker holds no context it must list, and
+/// lists a downloaded one by the address it came from. It adds it in the tenant it reads it in, as
+/// Andromeda keeps a context per tenant, so it first writes an entity there to make the tenant.
 #[test]
 fn a_hosted_context_read_is_authz_gated() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("hosted-context");
+    let stack = require_stack!(group::HOSTED_CONTEXTS);
+    let tenant = stack.own_tenant("hosted-context");
+    create(
+        &stack,
+        Some(&tenant),
+        &json!({ "@context": SEED_CONTEXT, "id": unique_id("Vehicle"), "type": "Vehicle" }),
+    );
 
-    let client = Client::new();
-    let list_response = client
-        .get(stack.broker_endpoint("/ngsi-ld/v1/jsonldContexts"))
+    let added = Client::new()
+        .post(stack.broker_endpoint("/ngsi-ld/v1/jsonldContexts"))
+        .header("NGSILD-Tenant", &tenant)
+        .header("Content-Type", "application/json")
+        .body(r#"{"@context": {"hostedTerm": "https://example.test/hostedTerm"}}"#)
         .send()
-        .expect("direct jsonldContexts fetch should succeed");
-    assert!(list_response.status().is_success());
-
-    let urls: Vec<String> = list_response.json().expect("context list should be JSON array");
-    let first_url = urls.first().expect("broker should have at least one hosted context");
-    let context_id = first_url.rsplit('/').next().expect("context url must have an id component");
+        .expect("the broker should answer");
+    let no_context_api = divergence::has_no_context_api(&stack);
+    if no_context_api {
+        assert_eq!(added.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    } else {
+        assert_eq!(added.status(), StatusCode::CREATED, "the broker should host the context");
+    }
+    let location = added
+        .headers()
+        .get("Location")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("/ngsi-ld/v1/jsonldContexts/urn:ngsi-ld:none")
+        .to_owned();
+    let context_id = location.rsplit('/').next().expect("a location has a last segment");
 
     let policies = format!(
         r#"
@@ -362,13 +427,23 @@ effect = "allow"
         .bearer_auth(token("writer"))
         .send()
         .expect("proxy should answer");
-    assert!(
-        authorized.status().is_success(),
-        "authorized context read should succeed: {}",
-        authorized.status()
-    );
-    let body = authorized.text().unwrap_or_default();
-    assert!(body.contains("@context"), "hosted context document must contain '@context'");
+    if no_context_api {
+        // Libra forwards the read, and the caller gets the broker's own answer.
+        let direct = Client::new()
+            .get(stack.broker_endpoint(&format!("/ngsi-ld/v1/jsonldContexts/{context_id}")))
+            .header("NGSILD-Tenant", &tenant)
+            .send()
+            .expect("the broker should answer");
+        assert_eq!(authorized.status(), direct.status());
+    } else {
+        assert!(
+            authorized.status().is_success(),
+            "authorized context read should succeed: {}",
+            authorized.status()
+        );
+        let body = authorized.text().unwrap_or_default();
+        assert!(body.contains("hostedTerm"), "the read should serve the context the test added: {body}");
+    }
 
     let unauthenticated = proxy
         .get(&format!("/ngsi-ld/v1/jsonldContexts/{context_id}"))

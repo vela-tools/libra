@@ -5,12 +5,13 @@
 //! out-of-band notifications are narrowed to the caller's attribute, scope, and type allows, and pin
 //! whether reading back a subscription filters nested notification attribute lists.
 
-use crate::{leak_surfaces::sink::NotificationSink, parity::harness::unique_tenant};
+use crate::{divergence, group, leak_surfaces::sink::NotificationSink};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
+    stack::{BrokerKind, Endpoints},
 };
 use reqwest::{
     StatusCode,
@@ -23,8 +24,8 @@ use std::time::Duration;
 /// broker omits the hidden attribute when delivering notifications out of band.
 #[test]
 fn a_restricted_caller_cannot_subscribe_past_an_attribute_restriction() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("sub-attr");
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr");
     let sink = NotificationSink::start();
 
     let policies = format!(
@@ -50,6 +51,17 @@ attributes = ["brand"]
 
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
     let sub_response = subscribe(&proxy, &tenant, &token("writer"), "Vehicle", &sink.endpoint_uri());
+    if stack.kind == BrokerKind::OrionLd {
+        // Libra narrows the notification with `notification.omit`, which Orion-LD refuses, so no
+        // subscription is created and nothing is notified.
+        stack.unsupported("refuses `notification.omit` and `notification.pick` (400)");
+        assert_eq!(sub_response.status(), StatusCode::BAD_REQUEST);
+        return;
+    }
+    if stack.kind == BrokerKind::Stellio {
+        // The omitted attribute reaches the subscriber, so this test fails against Stellio.
+        stack.deviates("stores `notification.omit` but does not apply it");
+    }
     assert!(
         sub_response.status().is_success(),
         "subscription creation failed with status: {}",
@@ -58,7 +70,7 @@ attributes = ["brand"]
 
     let entity_id = unique_id("Vehicle");
     let entity = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "id": entity_id,
         "type": "Vehicle",
         "brand": { "type": "Property", "value": "Volvo" },
@@ -91,7 +103,8 @@ attributes = ["brand"]
 /// broker never delivers notifications for entities outside the scope restriction.
 #[test]
 fn a_restricted_caller_cannot_subscribe_past_a_scope_restriction() {
-    assert_notified_only_inside_the_scope_restriction(None);
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    assert_notified_only_inside_the_scope_restriction(&stack, "sub-scope", None);
 }
 
 /// A comma is the disjunction of NGSI-LD clause 4.19 as `|` is, and the broker splits on it, so this
@@ -99,15 +112,15 @@ fn a_restricted_caller_cannot_subscribe_past_a_scope_restriction() {
 /// first, and the broker never notifies on the second.
 #[test]
 fn a_comma_disjunction_cannot_subscribe_past_a_scope_restriction() {
-    assert_notified_only_inside_the_scope_restriction(Some("/Madrid/Gardens/Retiro,/Barcelona/#"));
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    assert_notified_only_inside_the_scope_restriction(&stack, "sub-scope-comma", Some("/Madrid/Gardens/Retiro,/Barcelona/#"));
 }
 
-/// Creates a Garden subscription carrying `scope_q` under a `/Madrid/Gardens/#` restriction, then
-/// writes a Garden outside the restriction and one inside it straight to the broker, and asserts
-/// that only the second is notified.
-fn assert_notified_only_inside_the_scope_restriction(scope_q: Option<&str>) {
-    let stack = require_stack!();
-    let tenant = unique_tenant("sub-scope");
+/// Creates a Garden subscription carrying `scope_q` under a `/Madrid/Gardens/#` restriction, in a
+/// tenant of the test's own named `tenant_name`, then writes a Garden outside the restriction and
+/// one inside it straight to the broker, and asserts that only the second is notified.
+fn assert_notified_only_inside_the_scope_restriction(stack: &Endpoints, tenant_name: &str, scope_q: Option<&str>) {
+    let tenant = stack.own_tenant(tenant_name);
     let sink = NotificationSink::start();
 
     let policies = format!(
@@ -130,12 +143,17 @@ allowed = ["/Madrid/Gardens/#"]
 "#
     );
 
-    let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
+    let proxy = Proxy::start(&ProxySettings::new(stack, &policies));
     let mut asked = subscription("Garden", &sink.endpoint_uri());
     if let Some(scope_q) = scope_q {
         asked["scopeQ"] = json!(scope_q);
     }
     let sub_response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+    if divergence::keeps_no_scopes(stack) {
+        // Libra narrows the subscription with `scopeQ`, which Orion-LD refuses, so none is created.
+        assert_eq!(sub_response.status(), StatusCode::NOT_IMPLEMENTED, "{scope_q:?}");
+        return;
+    }
     assert!(
         sub_response.status().is_success(),
         "{scope_q:?}: subscription creation failed with status: {}",
@@ -144,13 +162,13 @@ allowed = ["/Madrid/Gardens/#"]
 
     let out_id = unique_id("Garden");
     let out_of_scope = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "id": out_id,
         "type": "Garden",
         "scope": "/Barcelona/Parks/Guell",
         "name": { "type": "Property", "value": "Guell" }
     });
-    create(&stack, Some(&tenant), &out_of_scope);
+    create(stack, Some(&tenant), &out_of_scope);
 
     let early_notification = sink.wait_for_notification(Duration::from_secs(2));
     assert!(
@@ -160,13 +178,13 @@ allowed = ["/Madrid/Gardens/#"]
 
     let in_id = unique_id("Garden");
     let in_scope = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "id": in_id,
         "type": "Garden",
         "scope": "/Madrid/Gardens/Retiro",
         "name": { "type": "Property", "value": "Retiro" }
     });
-    create(&stack, Some(&tenant), &in_scope);
+    create(stack, Some(&tenant), &in_scope);
 
     let notification = sink
         .wait_for_notification(Duration::from_secs(5))
@@ -220,8 +238,8 @@ fn post_subscription(proxy: &Proxy, tenant: &str, token: &str, subscription: &Va
 /// preventing out-of-band notification leaks of forbidden types.
 #[test]
 fn a_restricted_caller_cannot_subscribe_past_a_type_restriction() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("sub-type");
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-type");
     let sink = NotificationSink::start();
 
     let policies = format!(
@@ -266,7 +284,7 @@ allowed = ["Vehicle"]
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": device_id,
             "type": "Device"
         }),
@@ -282,7 +300,7 @@ allowed = ["Vehicle"]
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": vehicle_id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 60 }
@@ -307,12 +325,12 @@ allowed = ["Vehicle"]
 /// with its endpoint and the attributes it watches. Under a restriction, reading one is refused.
 #[test]
 fn a_restricted_caller_cannot_read_a_subscription_back() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("sub-readback");
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-readback");
     let sub_id = unique_id("Subscription");
 
     let subscription = json!({
-        "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+        "@context": SEED_CONTEXT,
         "id": sub_id,
         "type": "Subscription",
         "entities": [ { "type": "Vehicle" } ],

@@ -9,6 +9,7 @@
 //! is the same rules seen from outside, where the consequence of resolving the wrong context is an
 //! authorization decision about the wrong thing.
 
+use crate::group;
 use libra_test_harness::{
     identity::token,
     origin::{Origin, address},
@@ -78,7 +79,7 @@ fn context_link(host: &Origin) -> String {
 
 #[test]
 fn a_plain_json_body_carrying_a_context_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -99,7 +100,7 @@ fn a_plain_json_body_carrying_a_context_is_refused() {
 
 #[test]
 fn an_ld_json_request_carrying_a_context_link_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -118,7 +119,7 @@ fn an_ld_json_request_carrying_a_context_link_is_refused() {
 
 #[test]
 fn media_type_parameters_do_not_change_the_channel() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -156,7 +157,7 @@ fn media_type_parameters_do_not_change_the_channel() {
 
 #[test]
 fn a_context_link_folded_with_other_links_is_still_found() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -185,7 +186,7 @@ fn a_context_link_folded_with_other_links_is_still_found() {
 
 #[test]
 fn a_link_without_the_context_relation_is_not_a_context() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -205,7 +206,7 @@ fn a_link_without_the_context_relation_is_not_a_context() {
 
 #[test]
 fn a_context_that_is_not_a_json_document_fails_the_request_closed() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -236,7 +237,7 @@ fn a_context_that_is_not_a_json_document_fails_the_request_closed() {
 
 #[test]
 fn a_preloaded_context_works_with_no_outbound_network_at_all() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let upstream = Origin::serving("application/json", "{}");
     let url = "https://example.test/fleet.jsonld";
 
@@ -286,7 +287,7 @@ fn post_ld(proxy: &Proxy, body: &str) -> StatusCode {
 
 #[test]
 fn a_type_scoped_context_in_a_body_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -301,7 +302,7 @@ fn a_type_scoped_context_in_a_body_is_refused() {
 
 #[test]
 fn a_caller_context_redefining_location_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);
@@ -314,7 +315,7 @@ fn a_caller_context_redefining_location_is_refused() {
 
 #[test]
 fn two_context_links_are_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let proxy = proxy_for(&stack, &host, &upstream);

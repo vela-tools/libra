@@ -1,10 +1,15 @@
-# The stack the integration suite runs against: a context broker and its database, and nothing
-# else. Libra itself is deliberately absent: the suite spawns the binary cargo just built, so what
-# is under test is this checkout rather than whatever an image happened to be built with. So is an
-# identity provider: the suite signs its own tokens and serves their key set itself.
+# Scorpio, one of the brokers the integration suite runs against: the broker and its database,
+# and nothing else. Libra itself is deliberately absent: the suite spawns the binary cargo just
+# built, so what is under test is this checkout rather than whatever an image happened to be built
+# with. So is an identity provider: the suite signs its own tokens and serves their key set itself.
+#
+# Every broker in this directory has a project name and a host port of its own, so all of them can
+# run at once and the suite can run against each in parallel. Scorpio answers on port 9090.
 #
 # Nothing here is a deployment example. Credentials are fixed so the suite can reach them, and the
 # broker has no authentication of its own.
+
+name: libra-test-scorpio
 
 services:
   postgres:

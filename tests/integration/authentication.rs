@@ -4,6 +4,7 @@
 //! identity for a policy to be about. The policy in force would allow the request if it were
 //! authenticated, which is what makes each of these tests about authentication alone.
 
+use crate::group;
 use libra_test_harness::{
     identity::{claims, sign, token},
     proxy::Proxy,
@@ -58,7 +59,7 @@ fn writer_claims_with(name: &str, value: Value) -> Value {
 
 #[test]
 fn a_request_naming_a_tenant_must_authenticate() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     // `allow-public` decides only what happens to a request that names no tenant. A request that
     // names one is a request about somebody's data, and it authenticates whatever this is set to.
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
@@ -70,7 +71,7 @@ fn a_request_naming_a_tenant_must_authenticate() {
 
 #[test]
 fn a_token_the_issuer_did_not_sign_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     assert_eq!(
@@ -81,7 +82,7 @@ fn a_token_the_issuer_did_not_sign_is_refused() {
 
 #[test]
 fn an_authorization_header_that_is_not_a_bearer_token_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     let response = proxy
@@ -96,7 +97,7 @@ fn an_authorization_header_that_is_not_a_bearer_token_is_refused() {
 
 #[test]
 fn a_token_issued_for_another_client_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     // The same issuer, the same user, the same signing key. The only difference is who the token
@@ -112,7 +113,7 @@ fn a_token_issued_for_another_client_is_refused() {
 
 #[test]
 fn a_token_from_another_issuer_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     // The keys still validate the signature; only the `iss` claim disagrees.
@@ -123,7 +124,7 @@ fn a_token_from_another_issuer_is_refused() {
 
 #[test]
 fn a_token_that_names_no_subject_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     // Signed, unexpired, for this audience by this issuer, and about nobody. Accepting it would
@@ -135,7 +136,7 @@ fn a_token_that_names_no_subject_is_refused() {
 
 #[test]
 fn a_token_the_issuer_signed_is_accepted() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     let response = proxy
@@ -155,7 +156,7 @@ fn a_token_the_issuer_signed_is_accepted() {
 
 #[test]
 fn a_deployment_that_accepts_no_credential_refuses_to_start() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let settings = ProxySettings {
         jwt: None,
         key_store: None,
@@ -169,7 +170,7 @@ fn a_deployment_that_accepts_no_credential_refuses_to_start() {
 
 #[test]
 fn the_former_keycloak_section_stops_startup() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     // A `[keycloak]` section is claimed by no build, so it stops startup instead of being ignored.
     let settings = ProxySettings {
         extra_sections: "[keycloak]\njwks-url = \"https://idp.test/certs\"\n".to_owned(),

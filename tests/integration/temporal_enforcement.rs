@@ -9,6 +9,7 @@
 //! Reads use a broker stand-in so the temporal and `GeoJSON` shapes can be produced exactly, and so
 //! the narrowed window the broker receives can be observed.
 
+use crate::group;
 use jiff::{SignedDuration, Timestamp};
 use libra_test_harness::{
     identity::token,
@@ -68,7 +69,7 @@ const TEMPORAL_FEATURE: &str = r#"{
 
 #[test]
 fn a_temporal_item_read_is_attribute_filtered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let origin = Origin::serving("application/json", TEMPORAL_ENTITY);
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -93,7 +94,7 @@ fn a_temporal_item_read_is_attribute_filtered() {
 
 #[test]
 fn a_temporal_read_in_geojson_strips_the_geometry() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let origin = Origin::serving("application/geo+json", TEMPORAL_FEATURE);
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -123,7 +124,7 @@ fn a_temporal_read_in_geojson_strips_the_geometry() {
 
 #[test]
 fn a_temporal_attribute_instance_delete_is_path_checked() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let origin = Origin::serving("application/json", "{}");
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -173,7 +174,7 @@ end = 2026-02-01T00:00:00Z
 
 #[test]
 fn a_temporal_item_read_is_time_narrowed() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let origin = Origin::serving("application/json", TEMPORAL_ENTITY);
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -209,7 +210,7 @@ fn a_temporal_item_read_is_time_narrowed() {
 
 #[test]
 fn a_temporal_batch_query_is_narrowed_and_filtered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let origin = Origin::serving("application/json", &format!("[{TEMPORAL_ENTITY}]"));
     // Both a time restriction and an attribute restriction, so one request exercises the body-window narrowing and
     // the response-array filter together.
@@ -259,7 +260,7 @@ fn a_temporal_batch_query_is_narrowed_and_filtered() {
 
 #[test]
 fn a_temporal_write_is_scope_and_type_checked() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
 
     let type_policies = r#"
 [[policy]]
@@ -343,7 +344,7 @@ allowed = ["/Madrid/Gardens/#"]
 /// timestamp inspection.
 #[test]
 fn a_temporal_write_under_an_in_window_restriction_forwards_out_of_window_instances() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let now = Timestamp::now();
     let start = now
         .checked_sub(SignedDuration::from_hours(1))
@@ -404,7 +405,7 @@ end = "{end}"
 /// A temporal write attempted outside the allowed absolute window is refused with 403.
 #[test]
 fn a_temporal_write_outside_an_absolute_window_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let policy = r#"
 [[policy]]
 id = "past-window"
@@ -450,7 +451,7 @@ end = "2020-02-01T00:00:00Z"
 /// Under a relative time restriction, entity writes are refused as Unenforceable.
 #[test]
 fn a_temporal_write_under_a_relative_time_restriction_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let policy = r#"
 [[policy]]
 id = "relative-window"

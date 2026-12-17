@@ -6,6 +6,7 @@
 //! the broker answers it, exactly as it did before anything read the header. A deployment that
 //! wants the gateway to refuse says so in `[representation]`.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
 
@@ -29,7 +30,7 @@ effect = "allow"
 
 #[test]
 fn an_unsatisfiable_accept_is_forwarded_to_the_broker() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REPRESENTATIONS);
     // An origin rather than the broker, so the test can see what the proxy actually sent and can
     // assert on an answer no broker had to be persuaded to give.
     let upstream = Origin::serving("application/json", r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"}]"#);

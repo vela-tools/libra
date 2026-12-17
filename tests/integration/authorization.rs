@@ -5,6 +5,7 @@
 //! travel the whole way: signed, verified, read, matched. Every step is a place where a policy could
 //! match something the token does not actually say.
 
+use crate::group;
 use libra_test_harness::{
     identity::{claims, sign, token},
     proxy::Proxy,
@@ -29,7 +30,7 @@ fn read_as(proxy: &Proxy, user_token: String) -> StatusCode {
 
 #[test]
 fn a_policy_naming_the_user_allows_the_read() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "writer-reads"
@@ -54,7 +55,7 @@ effect = "allow"
 
 #[test]
 fn a_read_nothing_allows_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     // No policy at all. The default effect decides, and it is deny: an empty policy directory is
     // a gateway that refuses everything rather than one that has not been configured yet.
     let proxy = Proxy::start(&ProxySettings::new(&stack, ""));
@@ -64,7 +65,7 @@ fn a_read_nothing_allows_is_refused() {
 
 #[test]
 fn a_deny_beats_an_allow_at_the_same_priority() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     // Both match, both are priority 50, and the identifiers are ordered so that a store sorting by
     // name alone would put the allow first. The tiebreak is towards refusing.
     let policies = r#"
@@ -95,7 +96,7 @@ effect = "deny"
 
 #[test]
 fn the_higher_priority_policy_decides() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "broad-deny"
@@ -125,7 +126,7 @@ effect = "allow"
 
 #[test]
 fn a_role_condition_matches_the_token() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "fleet-operators-read"
@@ -146,7 +147,7 @@ effect = "allow"
 
 #[test]
 fn a_role_nested_where_one_identity_provider_puts_it_is_not_a_role() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     // Keycloak's default layout. A build that reads standard claims does not look there, so a
     // deployment cannot be handed a role by a claim it was never told to read.
     let policies = r#"
@@ -174,7 +175,7 @@ effect = "allow"
 
 #[test]
 fn a_group_condition_matches_the_token() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "operations-read"
@@ -195,7 +196,7 @@ effect = "allow"
 
 #[test]
 fn a_write_is_refused_by_a_read_only_policy() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "read-only"
@@ -224,7 +225,7 @@ effect = "allow"
 
 #[test]
 fn a_delete_is_a_write_whatever_the_route_looks_like() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let policies = r#"
 [[policy]]
 id = "read-only"
@@ -283,7 +284,7 @@ fn read_untenanted(proxy: &Proxy, user: Option<&str>) -> StatusCode {
 
 #[test]
 fn a_policy_for_anonymous_callers_does_not_match_an_authenticated_one() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     // The suite runs under `allow-public`, so the anonymous read reaches the policy set.
     let proxy = Proxy::start(&ProxySettings::new(&stack, &reads_for("anonymous")));
 
@@ -297,7 +298,7 @@ fn a_policy_for_anonymous_callers_does_not_match_an_authenticated_one() {
 
 #[test]
 fn a_policy_for_authenticated_callers_does_not_match_an_anonymous_one() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, &reads_for("authenticated")));
 
     assert_eq!(read_untenanted(&proxy, Some("writer")), StatusCode::OK);

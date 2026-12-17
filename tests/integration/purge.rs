@@ -5,6 +5,7 @@
 //! that also carries a forbidden one. An origin stands in for the broker, so a refusal shows as a
 //! request that never arrived.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::{Method, StatusCode};
 
@@ -132,7 +133,7 @@ fn status(proxy: &Proxy, method: Method, path: &str, body: Option<&str>) -> Stat
 
 #[test]
 fn a_restricted_purge_is_refused_whatever_it_selects() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PURGE);
     let origin = Origin::serving("application/json", "{}");
 
     // Each restriction on its own, and type and scope together, so every layer's refusal is reached.
@@ -167,7 +168,7 @@ fn a_restricted_purge_is_refused_whatever_it_selects() {
 
 #[test]
 fn a_purge_naming_an_entity_map_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PURGE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy(&stack, &origin, MADRID_VEHICLES);
 
@@ -184,7 +185,7 @@ fn a_purge_naming_an_entity_map_is_refused() {
 
 #[test]
 fn an_unrestricted_purge_is_forwarded_unchanged() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PURGE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy(&stack, &origin, EVERYTHING);
 
@@ -198,7 +199,7 @@ fn an_unrestricted_purge_is_forwarded_unchanged() {
 
 #[test]
 fn a_method_ngsi_ld_defines_no_operation_for_on_a_collection_is_refused_for_every_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PURGE);
     let origin = Origin::serving("application/json", "{}");
 
     for policies in [MADRID_VEHICLES, EVERYTHING] {

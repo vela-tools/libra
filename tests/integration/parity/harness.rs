@@ -1,19 +1,13 @@
 //! Test harness for proxied-versus-direct parity assertions.
 
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create},
     proxy::Proxy,
     stack::Endpoints,
 };
 use reqwest::{StatusCode, blocking::Client, header::HeaderMap};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, mem::take};
-
-/// Generates a unique tenant identifier containing only characters allowed by Libra (`A-Z a-z 0-9 - . _ ~`).
-pub fn unique_tenant(prefix: &str) -> String {
-    let raw = unique_id(prefix);
-    raw.replace(':', "-")
-}
 
 /// Reads a resource directly from the upstream broker, returning the status code and parsed JSON body.
 pub fn direct_get(stack: &Endpoints, tenant: Option<&str>, path: &str, headers: &[(&str, &str)]) -> (StatusCode, Value) {
@@ -252,7 +246,7 @@ pub fn seed_standard_vehicle(stack: &Endpoints, tenant: Option<&str>, id: &str) 
         stack,
         tenant,
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 50 },
@@ -269,10 +263,11 @@ pub fn seed_temporal_vehicle(stack: &Endpoints, tenant: Option<&str>, id: &str) 
         .header("Content-Type", "application/ld+json")
         .body(
             json!({
-                "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+                "@context": SEED_CONTEXT,
                 "id": id,
                 "type": "Vehicle",
-                "brand": { "type": "Property", "value": "Example" },
+                // Every instance carries its time: Stellio refuses a temporal write with one that does not.
+                "brand": { "type": "Property", "value": "Example", "observedAt": "2026-01-01T00:00:00Z" },
                 "speed": [
                     { "type": "Property", "value": 40, "observedAt": "2026-01-01T00:00:00Z" },
                     { "type": "Property", "value": 42, "observedAt": "2026-01-01T01:00:00Z" }

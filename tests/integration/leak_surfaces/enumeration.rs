@@ -5,9 +5,9 @@
 //! return through Libra: type and attribute dimensions are narrowed to the restriction, while scope
 //! remains documented residue.
 
-use crate::parity::harness::unique_tenant;
+use crate::group;
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -19,14 +19,14 @@ use serde_json::json;
 /// detail requests for forbidden types are refused (NGSI-LD 5.7.5, 5.7.7).
 #[test]
 fn the_types_index_matches_the_type_restriction() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("types-restriction");
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
+    let tenant = stack.own_tenant("types-restriction");
 
     create(
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Vehicle"),
             "type": "Vehicle"
         }),
@@ -35,7 +35,7 @@ fn the_types_index_matches_the_type_restriction() {
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Device"),
             "type": "Device"
         }),
@@ -92,14 +92,14 @@ allowed = ["Vehicle"]
 /// and path access to that attribute is refused (NGSI-LD 5.7.8, 5.7.10).
 #[test]
 fn the_attributes_index_matches_the_attribute_restriction() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("attrs-restriction");
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
+    let tenant = stack.own_tenant("attrs-restriction");
 
     create(
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Vehicle"),
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 55 },
@@ -162,14 +162,14 @@ attributes = ["location"]
 /// not accept `scopeQ` and the response carries no scope to filter.
 #[test]
 fn the_types_index_under_a_scope_restriction_is_unscoped_residue() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("scope-types-residue");
+    let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
+    let tenant = stack.own_tenant("scope-types-residue");
 
     create(
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Garden"),
             "type": "Garden",
             "scope": "/Madrid/Gardens/Retiro"
@@ -179,7 +179,7 @@ fn the_types_index_under_a_scope_restriction_is_unscoped_residue() {
         &stack,
         Some(&tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": unique_id("Park"),
             "type": "Park",
             "scope": "/Barcelona/Parks/Guell"

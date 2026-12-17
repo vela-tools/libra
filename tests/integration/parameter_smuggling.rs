@@ -5,6 +5,7 @@
 //! another to the broker, the policy is enforced against a request nobody sent. These drive the
 //! smuggling shapes that a query-parameter parser has to get right.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
 
@@ -48,7 +49,7 @@ effect = "allow"
 
 #[test]
 fn a_duplicate_query_parameter_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let proxy = Proxy::start(&ProxySettings::new(&stack, OMIT_LOCATION));
 
     // Two values for one parameter is the classic smuggle: a last-wins parser shows Libra the first
@@ -70,7 +71,7 @@ fn a_duplicate_query_parameter_is_refused() {
 
 #[test]
 fn an_encoded_attribute_name_cannot_evade_the_filter() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let proxy = Proxy::start(&ProxySettings::new(&stack, OMIT_LOCATION));
 
     // `%6c` is `l`, so `%6cocation` is `location` once decoded. Decoding happens before the name is
@@ -92,7 +93,7 @@ fn an_encoded_attribute_name_cannot_evade_the_filter() {
 
 #[test]
 fn a_plus_in_a_value_reaches_the_broker_percent_encoded() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "[]");
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -123,7 +124,7 @@ fn a_plus_in_a_value_reaches_the_broker_percent_encoded() {
 
 #[test]
 fn a_semicolon_hidden_in_a_value_reaches_the_broker_percent_encoded() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "[]");
     let settings = ProxySettings {
         upstream: origin.address(),

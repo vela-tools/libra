@@ -6,16 +6,57 @@ The workspace tests run with `cargo test --workspace`. Unit tests and property t
 
 The suite in `tests/integration` runs the real Libra binary against a real NGSI-LD context broker. It signs its own tokens with an issuer it starts itself, so no identity provider is needed. The proxy is not run in a container. It is spawned from the binary that cargo built, so no image sits between the binary and its tests, where the two could drift apart.
 
-The broker comes from `tests/docker-compose.yaml`, which pins Scorpio 6.0.1 and its database by digest, because the suite is sensitive to the broker's version. Bring it up, then name it with `LIBRA_INTEGRATION_BROKER`:
+It runs against four brokers. Each has a stack in `tests/brokers`, pinned by image digest because the suite is sensitive to the broker's version, under a project name and on a host port of its own, so all four can run at once:
+
+| Broker | Stack | Address |
+|---|---|---|
+| Scorpio 6.0.1 | `tests/brokers/scorpio.yaml` | `http://localhost:9090` |
+| Stellio 2.39.1 | `tests/brokers/stellio.yaml` | `http://localhost:8080` |
+| Orion-LD 1.14.0 | `tests/brokers/orion-ld.yaml` | `http://localhost:1026` |
+| Andromeda 1.1.1 | `tests/brokers/andromeda.yaml` | `http://localhost:1056` |
+
+One run of the suite is against one broker. Bring its stack up, name it with `LIBRA_INTEGRATION_BROKER`, and say which broker it is with `LIBRA_INTEGRATION_BROKER_KIND`, which takes the stack's name: `scorpio`, `stellio`, `orion-ld` or `andromeda`.
 
 ```sh
-docker compose --file tests/docker-compose.yaml up --detach --wait
-LIBRA_INTEGRATION_BROKER=http://localhost:9090 cargo test --test integration
+docker compose --file tests/brokers/scorpio.yaml up --detach --wait
+LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio cargo test --test integration
 ```
 
-Its `parity` module sends the same read through Libra and straight to the broker. It requires the two answers to differ only by what the policy removes.
+To test several brokers in parallel, bring up each stack and start one run per broker, each with its own two variables. A named broker whose kind is missing or unknown is a failure, because a test whose expectation depends on the broker would otherwise hold one broker to another's answers.
 
-Without the variable the suite skips, so that a developer without Docker can still run the rest of the workspace. A broker that is named but unreachable is a failure. It is never a skip, because a skip must never produce a green run for a service that is broken. CI sets the variable.
+Its `parity` module sends the same read through Libra and straight to the broker. It requires the two answers to differ only by what the policy removes. The rest of the suite works the same way where it can, comparing Libra's answer with the broker's own. Where a test relies on a fixed answer that brokers give differently, it names each broker's answer, so a difference between brokers is written down in the test rather than skipped.
+
+Stellio creates no tenant when one is first written into. It serves only the tenants its stack declares. A test that needs a tenant of its own asks for one by name. Against the other brokers it gets a new tenant on every run. Against Stellio it gets the declared tenant of that name, so a test that asks for a new name has to declare it in Stellio's stack too. Entities stay between runs there, so a run against Stellio starts from a fresh stack: `docker compose --file tests/brokers/stellio.yaml down --volumes`, then bring it up again.
+
+An entity a test writes straight into the broker names the core context by the address NGSI-LD v1.9.1 gives it, `https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld`. The unversioned address serves the core context of NGSI-LD 1.3, which Stellio applies as it is and the other brokers replace with their own, so the same entity would mean different things on different brokers. A request a test sends through Libra keeps the unversioned address, which is the core context Libra holds.
+
+Without the variables the suite skips, so that a developer without Docker can still run the rest of the workspace. A broker that is named but unreachable is a failure. It is never a skip, because a skip must never produce a green run for a service that is broken.
+
+CI runs one job per broker, all at once, and each job sets the variables. Scorpio's job refuses a change that fails it. The other brokers' jobs run on every change and report their failures without refusing the change, until they pass and are made to refuse it too. Adding a broker takes a stack in `tests/brokers`, the broker's kind in the test harness, and an entry in the CI matrix.
+
+### Broker support matrix
+
+A run against one broker says more than which tests passed. Each test that runs against a broker belongs to a group, the feature it exercises, such as entity maps or scope restriction. It records one of six statuses against the broker:
+
+| Status | Meaning |
+|---|---|
+| ✅ supported | The broker does what the test exercises, as the specification says, and Libra was verified end to end. |
+| 🔧 worked around | The broker departs from the specification here and Libra makes up for it, so a caller gets what the specification says. |
+| ⚠️ deviates | The broker departs from the specification here and a caller sees the departure. Libra was verified end to end. |
+| ➖ unsupported | The broker lacks the feature. Libra was verified to pass the broker's refusal on, or to refuse the request itself. |
+| ❔ untested | The test could not check Libra against this broker, for the reason it records. |
+| ❌ failing | The test failed. |
+
+A test that passes without recording anything is supported, and a test that fails is failing, whatever it recorded before. Every other status is recorded by the test, together with the reason, where it names that broker's answer. Only a failing test fails the run.
+
+Each run writes its tests' statuses to the file `LIBRA_SUPPORT_REPORT` names, which a run replaces rather than adds to. The `support-matrix` tool sets the reports of several runs side by side. It writes a table of groups to read at a glance, with each group's tests and the reasons they recorded below it:
+
+```sh
+LIBRA_SUPPORT_REPORT=support/scorpio.jsonl LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio cargo test --test integration
+cargo run -p libra-test-harness --bin support-matrix -- support/*.jsonl > support-matrix.md
+```
+
+A test records its status where it binds to the broker, so a helper that two tests share does not bind to the broker itself: the two would be recorded as one. The tool refuses a report that records a test twice against one broker. CI writes every broker job's report and puts the matrix on the summary page of the workflow run, which is public, and attaches it as an artifact.
 
 ## Authorization matrix
 
@@ -35,7 +76,7 @@ Three tests at the root of the repository check the workspace, not a single crat
 LIBRA_PARITY_BROKER=http://localhost:9090 cargo test -p libra-jsonld-context --test broker_parity
 ```
 
-CI sets the variable.
+CI sets the variable, and runs the harness in each broker's job. Its expectations were observed on Scorpio, so on another broker each failure is first a question about whether that broker gives a term the meaning Libra does.
 
 ## Fuzz targets
 

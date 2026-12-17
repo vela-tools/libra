@@ -23,22 +23,81 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked
 
-  # The integration suite and the parity harness skip when no broker is named, and a skipped run
-  # still reports every test as passed. Both variables are set here, so a green job means the
-  # suite ran against Scorpio.
+  # One job per broker in tests/brokers, all running at once. The integration suite and the parity
+  # harness skip when no broker is named, and a skipped run still reports every test as passed. The
+  # variables are set here, so a green job means the suite ran against that broker.
+  #
+  # A broker whose job is not yet blocking still runs on every change, and its failures show on the
+  # job, but they do not fail the workflow. A broker becomes blocking once its job passes; its job is
+  # then also made a required check.
   integration:
-    name: integration against scorpio
+    name: integration against ${{ matrix.broker }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - broker: scorpio
+            url: http://localhost:9090
+            blocking: true
+          - broker: stellio
+            url: http://localhost:8080
+            blocking: false
+          - broker: orion-ld
+            url: http://localhost:1026
+            blocking: false
+          - broker: andromeda
+            url: http://localhost:1056
+            blocking: false
+    continue-on-error: ${{ !matrix.blocking }}
     env:
-      LIBRA_INTEGRATION_BROKER: http://localhost:9090
-      LIBRA_PARITY_BROKER: http://localhost:9090
+      LIBRA_INTEGRATION_BROKER: ${{ matrix.url }}
+      LIBRA_INTEGRATION_BROKER_KIND: ${{ matrix.broker }}
+      LIBRA_PARITY_BROKER: ${{ matrix.url }}
+      # Where the suite writes each test's status against this broker, for the support matrix.
+      LIBRA_SUPPORT_REPORT: ${{ github.workspace }}/support/${{ matrix.broker }}.jsonl
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: docker compose --file tests/docker-compose.yaml up --detach --wait
+      - id: stack
+        run: docker compose --file tests/brokers/${{ matrix.broker }}.yaml up --detach --wait --wait-timeout 600
       - run: cargo test --locked --test integration
-      - run: cargo test --locked -p libra-jsonld-context --test broker_parity
+      # Runs even when the suite failed, so one job reports both against the broker.
+      - if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        run: cargo test --locked -p libra-jsonld-context --test broker_parity
+      - name: Support report
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: support-${{ matrix.broker }}
+          path: support/${{ matrix.broker }}.jsonl
+          if-no-files-found: error
+          retention-days: 7
       - name: Broker logs
         if: failure()
-        run: docker compose --file tests/docker-compose.yaml logs
+        run: docker compose --file tests/brokers/${{ matrix.broker }}.yaml logs
+
+  # Puts the broker jobs' reports side by side: each test's status against each broker, grouped by
+  # feature, on the run's summary page and as an artifact. A broker whose job left no report is
+  # missing from the matrix.
+  support-matrix:
+    name: broker support matrix
+    needs: integration
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: support-*
+          path: support
+          merge-multiple: true
+      - run: cargo run --locked -p libra-test-harness --bin support-matrix -- support/*.jsonl > support-matrix.md
+      - run: cat support-matrix.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: support-matrix
+          path: support-matrix.md

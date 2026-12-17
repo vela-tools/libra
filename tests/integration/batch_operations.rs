@@ -5,8 +5,9 @@
 //! entity (attribute, type, scope); a delete batch preflights every identifier; a query batch is a
 //! read whose response array is filtered like any other collection. NGSI-LD 5.6.7 to 5.6.11.
 
+use crate::group;
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -18,12 +19,9 @@ use serde_json::json;
 /// The tenant these batches name.
 const TENANT: &str = "gardens";
 
-/// The core context the seeded entities carry.
-const CORE_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld";
-
 #[test]
 fn a_batch_create_is_checked_entity_by_entity() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     let policies = format!(
         r#"
 [[policy]]
@@ -68,7 +66,7 @@ attributes = ["price"]
 
 #[test]
 fn a_batch_query_response_is_attribute_filtered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     // The query returns entities carrying the hidden attribute; the response array is filtered on
     // the way back, the same as a GET collection.
     let origin = Origin::serving(
@@ -143,7 +141,7 @@ effect = "allow"
 
 #[test]
 fn a_batch_upsert_with_one_forbidden_type_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     let policies = write_policy("[policy.access.entity-type]\nallowed = [\"Vehicle\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -165,7 +163,7 @@ fn a_batch_upsert_with_one_forbidden_type_is_refused() {
 
 #[test]
 fn a_batch_update_outside_scope_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     let policies = write_policy("[policy.access.scope]\nallowed = [\"/Madrid/Gardens/#\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -191,7 +189,7 @@ fn a_batch_update_outside_scope_is_refused() {
 
 #[test]
 fn a_batch_delete_preflights_each_id() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     let policies = write_policy("[policy.access.entity-type]\nallowed = [\"Vehicle\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -200,12 +198,12 @@ fn a_batch_delete_preflights_each_id() {
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": vehicle, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
+        &json!({ "@context": SEED_CONTEXT, "id": vehicle, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
     );
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": device, "type": "Device", "state": { "type": "Property", "value": "on" } }),
+        &json!({ "@context": SEED_CONTEXT, "id": device, "type": "Device", "state": { "type": "Property", "value": "on" } }),
     );
 
     // One id preflights to a forbidden type; the whole batch is refused before anything is deleted.
@@ -224,12 +222,12 @@ fn a_batch_delete_preflights_each_id() {
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": one, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
+        &json!({ "@context": SEED_CONTEXT, "id": one, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
     );
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": two, "type": "Vehicle", "speed": { "type": "Property", "value": 2 } }),
+        &json!({ "@context": SEED_CONTEXT, "id": two, "type": "Vehicle", "speed": { "type": "Property", "value": 2 } }),
     );
     let allowed = proxy
         .post("/ngsi-ld/v1/entityOperations/delete")
@@ -248,7 +246,7 @@ fn a_batch_delete_preflights_each_id() {
 
 #[test]
 fn a_batch_delete_of_a_missing_id_is_not_permission() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::BATCH_OPERATIONS);
     let policies = write_policy("[policy.access.entity-type]\nallowed = [\"Vehicle\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 

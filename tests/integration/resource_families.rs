@@ -5,6 +5,7 @@
 //! against an origin standing in for the broker, so a refusal is visible as a request that never
 //! arrived.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::{Method, StatusCode, blocking::Response};
 
@@ -85,7 +86,7 @@ fn send(proxy: &Proxy, method: Method, path: &str, user: &str) -> StatusCode {
 
 #[test]
 fn a_write_allow_naming_no_resources_cannot_create_a_registration() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin, ENTITY_WRITERS);
 
@@ -95,7 +96,7 @@ fn a_write_allow_naming_no_resources_cannot_create_a_registration() {
 
 #[test]
 fn a_write_allow_naming_registrations_creates_one() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin, REGISTRARS);
 
@@ -105,7 +106,7 @@ fn a_write_allow_naming_registrations_creates_one() {
 
 #[test]
 fn a_write_allow_cannot_evict_a_hosted_context() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin, ENTITY_WRITERS);
 
@@ -118,7 +119,7 @@ fn a_write_allow_cannot_evict_a_hosted_context() {
 
 #[test]
 fn the_source_identity_is_served_only_to_a_policy_naming_info() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", "{}");
     let named = proxy_to(&stack, &origin, INFO_READERS);
     let unnamed = proxy_to(&stack, &origin, ENTITY_WRITERS);
@@ -129,7 +130,7 @@ fn the_source_identity_is_served_only_to_a_policy_naming_info() {
 
 #[test]
 fn a_snapshot_request_is_refused_without_a_policy_naming_snapshots() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin, ENTITY_WRITERS);
 
@@ -139,7 +140,7 @@ fn a_snapshot_request_is_refused_without_a_policy_naming_snapshots() {
 
 #[test]
 fn a_registration_reader_who_may_not_write_them_does_not_see_context_source_info() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", REGISTRATION);
     let proxy = proxy_to(&stack, &origin, REGISTRARS);
 
@@ -161,7 +162,7 @@ fn a_registration_reader_who_may_not_write_them_does_not_see_context_source_info
 
 #[test]
 fn a_registration_writer_sees_context_source_info() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHORIZATION);
     let origin = Origin::serving("application/json", REGISTRATION);
     let proxy = proxy_to(&stack, &origin, REGISTRARS);
 
