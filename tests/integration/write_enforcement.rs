@@ -6,13 +6,14 @@
 //! scope dimensions preflight the target entity so a write cannot move it past the restriction
 //! (`libra-enforcement-type`, `libra-enforcement-scope`). NGSI-LD 5.6.2 to 5.6.4.
 
+use crate::{divergence, group};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::Endpoints,
+    stack::{BrokerKind, Endpoints},
 };
 use reqwest::StatusCode;
 use serde_json::json;
@@ -46,13 +47,13 @@ effect = "allow"
 
 #[test]
 fn a_patch_touching_an_omitted_attribute_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     let id = unique_id("Vehicle");
     create(
         &stack,
         Some(TENANT),
         &json!({
-            "@context": CORE_CONTEXT,
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 42 },
@@ -90,12 +91,12 @@ fn a_patch_touching_an_omitted_attribute_is_refused() {
 
 #[test]
 fn a_post_to_attrs_adding_a_hidden_attribute_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     let id = unique_id("Vehicle");
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": id, "type": "Vehicle", "speed": { "type": "Property", "value": 42 } }),
+        &json!({ "@context": SEED_CONTEXT, "id": id, "type": "Vehicle", "speed": { "type": "Property", "value": 42 } }),
     );
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
@@ -124,7 +125,7 @@ fn a_post_to_attrs_adding_a_hidden_attribute_is_refused() {
 
 #[test]
 fn a_write_response_is_not_body_filtered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     // A write answers with the identifiers it touched, not attribute values, so its body must be
     // passed through untouched even under an attribute restriction. A broker stand-in returns a body
     // that mentions the hidden attribute name in a non-attribute position; filtering it would be
@@ -162,7 +163,7 @@ fn seed_at(stack: &Endpoints, entity_type: &str, scope: &str) -> String {
     create(
         stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": id, "type": entity_type, "scope": scope, "note": { "type": "Property", "value": "seed" } }),
+        &json!({ "@context": SEED_CONTEXT, "id": id, "type": entity_type, "scope": scope, "note": { "type": "Property", "value": "seed" } }),
     );
 
     id
@@ -170,7 +171,7 @@ fn seed_at(stack: &Endpoints, entity_type: &str, scope: &str) -> String {
 
 #[test]
 fn a_put_replacing_an_entity_is_scope_checked() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     let policies = policy_with("[policy.access.scope]\nallowed = [\"/Madrid/Gardens/#\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -196,6 +197,17 @@ fn a_put_replacing_an_entity_is_scope_checked() {
         .body(json!({ "@context": CORE_CONTEXT, "id": inside, "type": "Garden", "scope": "/Madrid/Gardens/Retiro", "note": { "type": "Property", "value": "replaced" } }).to_string())
         .send()
         .expect("the proxy should answer");
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!(allowed.status(), StatusCode::NOT_FOUND);
+        return;
+    }
+    if stack.kind == BrokerKind::Stellio {
+        // The body names the core context by its unversioned address, the one Libra holds. Libra
+        // forwards the replacement, and Stellio refuses the `scope` in it.
+        stack.deviates("applies the 1.3 core context the unversioned core address serves, so `scope` under it is an attribute, refused (400)");
+        assert_eq!(allowed.status(), StatusCode::BAD_REQUEST);
+        return;
+    }
     assert!(
         allowed.status().is_success(),
         "replacing an in-scope entity must be forwarded: {}",
@@ -205,7 +217,7 @@ fn a_put_replacing_an_entity_is_scope_checked() {
 
 #[test]
 fn a_patch_of_a_forbidden_type_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     let policies = policy_with("[policy.access.entity-type]\nallowed = [\"Vehicle\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -215,7 +227,7 @@ fn a_patch_of_a_forbidden_type_is_refused() {
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": device, "type": "Device", "state": { "type": "Property", "value": "on" } }),
+        &json!({ "@context": SEED_CONTEXT, "id": device, "type": "Device", "state": { "type": "Property", "value": "on" } }),
     );
     let refused = proxy
         .request(reqwest::Method::PATCH, &format!("/ngsi-ld/v1/entities/{device}/attrs"))
@@ -231,7 +243,7 @@ fn a_patch_of_a_forbidden_type_is_refused() {
     create(
         &stack,
         Some(TENANT),
-        &json!({ "@context": CORE_CONTEXT, "id": vehicle, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
+        &json!({ "@context": SEED_CONTEXT, "id": vehicle, "type": "Vehicle", "speed": { "type": "Property", "value": 1 } }),
     );
     let allowed = proxy
         .request(reqwest::Method::PATCH, &format!("/ngsi-ld/v1/entities/{vehicle}/attrs"))
@@ -250,7 +262,7 @@ fn a_patch_of_a_forbidden_type_is_refused() {
 
 #[test]
 fn a_delete_of_a_single_attribute_is_scope_checked() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::WRITES);
     let policies = policy_with("[policy.access.scope]\nallowed = [\"/Madrid/Gardens/#\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -275,6 +287,10 @@ fn a_delete_of_a_single_attribute_is_scope_checked() {
         .bearer_auth(token("writer"))
         .send()
         .expect("the proxy should answer");
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!(allowed.status(), StatusCode::NOT_FOUND);
+        return;
+    }
     assert!(
         allowed.status().is_success(),
         "deleting an attribute of an in-scope entity must be forwarded: {}",

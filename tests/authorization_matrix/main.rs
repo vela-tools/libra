@@ -21,7 +21,6 @@ use libra_test_harness::{
     origin::{CannedResponse, Origin, Recorded},
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::Endpoints,
 };
 use reqwest::StatusCode;
 use std::iter::from_fn;
@@ -40,10 +39,7 @@ const fn expected(column: Column, route: &Route) -> Outcome {
 /// what the matrix expects.
 fn run(column: Column) {
     let origin = Origin::serving("application/json", "{}");
-    let proxy = Proxy::start(&ProxySettings {
-        upstream: origin.address(),
-        ..ProxySettings::new(&Endpoints { broker: origin.address() }, &column.policies())
-    });
+    let proxy = Proxy::start(&ProxySettings::fronting(origin.address(), &column.policies()));
     let caller = token(USER);
     let recent = Timestamp::now()
         .checked_sub(SignedDuration::from_hours(1))

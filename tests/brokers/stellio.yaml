@@ -1,0 +1,168 @@
+# Stellio, one of the brokers the integration suite runs against, answering on port 8080. The
+# layout follows the upstream compose file of the 2.39.1 release: an API gateway in front of a
+# search service and a subscription service, which share a PostgreSQL server and talk over Kafka.
+# The other ports upstream publishes are left unpublished, so this stack runs beside the others.
+#
+# Nothing here is a deployment example. Credentials are fixed so the suite can reach them, and the
+# broker has no authentication of its own.
+
+name: libra-test-stellio
+
+# Stellio creates no tenant on a write: it serves only the tenants it was started with, each in a
+# database schema of its own. So every tenant the suite writes into is declared here, under its
+# name in the tests: the fixed ones, and one for each place a test asks for a tenant of its own. A
+# test that writes into an undeclared tenant fails with `NonexistentTenant`; declare it here.
+#
+# Both services read the list as Spring's `application.tenants`, which replaces the default tenant
+# their own configuration declares, so the default tenant is declared again first.
+x-tenants: &tenants
+  SPRING_APPLICATION_JSON: |
+    {"application": {"tenants": [
+      {"name": "urn:ngsi-ld:tenant:default", "dbSchema": "public"},
+      {"name": "fleet", "dbSchema": "fleet"},
+      {"name": "depot", "dbSchema": "depot"},
+      {"name": "gardens", "dbSchema": "gardens"},
+      {"name": "keyed", "dbSchema": "keyed"},
+      {"name": "registry", "dbSchema": "registry"},
+      {"name": "narrowing", "dbSchema": "narrowing"},
+      {"name": "registration-probes", "dbSchema": "registration_probes"},
+      {"name": "types-restriction", "dbSchema": "types_restriction"},
+      {"name": "attrs-restriction", "dbSchema": "attrs_restriction"},
+      {"name": "scope-types-residue", "dbSchema": "scope_types_residue"},
+      {"name": "entity-maps-fwd", "dbSchema": "entity_maps_fwd"},
+      {"name": "entity-map-type", "dbSchema": "entity_map_type"},
+      {"name": "entity-map-scope", "dbSchema": "entity_map_scope"},
+      {"name": "csource-authz", "dbSchema": "csource_authz"},
+      {"name": "csource-sub-type", "dbSchema": "csource_sub_type"},
+      {"name": "csource-sub-scope", "dbSchema": "csource_sub_scope"},
+      {"name": "hosted-context", "dbSchema": "hosted_context"},
+      {"name": "sub-attr", "dbSchema": "sub_attr"},
+      {"name": "sub-scope", "dbSchema": "sub_scope"},
+      {"name": "sub-scope-comma", "dbSchema": "sub_scope_comma"},
+      {"name": "sub-type", "dbSchema": "sub_type"},
+      {"name": "sub-readback", "dbSchema": "sub_readback"},
+      {"name": "collpick", "dbSchema": "collpick"},
+      {"name": "collomit", "dbSchema": "collomit"},
+      {"name": "scoped", "dbSchema": "scoped"},
+      {"name": "typed", "dbSchema": "typed"},
+      {"name": "join-type", "dbSchema": "join_type"},
+      {"name": "join-scope", "dbSchema": "join_scope"},
+      {"name": "join-attribute", "dbSchema": "join_attribute"},
+      {"name": "join-simplified", "dbSchema": "join_simplified"},
+      {"name": "join-simplified-flat", "dbSchema": "join_simplified_flat"},
+      {"name": "join-body", "dbSchema": "join_body"},
+      {"name": "join-parity", "dbSchema": "join_parity"},
+      {"name": "join-projection", "dbSchema": "join_projection"},
+      {"name": "join-refused", "dbSchema": "join_refused"},
+      {"name": "join-body-refused", "dbSchema": "join_body_refused"},
+      {"name": "join-sub-refused", "dbSchema": "join_sub_refused"},
+      {"name": "join-body-allowed", "dbSchema": "join_body_allowed"}
+    ]}}
+
+services:
+  kafka:
+    # Every image is pinned by digest alone, as in the Scorpio stack beside this one. This digest is
+    # the upstream `8.3.2` tag, the version Stellio 2.39.1's compose file names.
+    image: docker.io/confluentinc/cp-kafka@sha256:5e8f3ab5b4977c9a8fd6137d26af2caad878aca316f24c55f08206217e3cec48
+    # A single KRaft node, as upstream runs it. The services reach it as `kafka:9092`, so that is the
+    # address it advertises; upstream advertises a container name, which would tie the stack to one
+    # project.
+    environment:
+      CLUSTER_ID: ZGE2MTQ4NDk4NGU3NDE2Mm
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: CONTROLLER://kafka:29093,PLAINTEXT://kafka:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  postgres:
+    # This digest is the upstream `18-2.31.0-3.7` tag: PostgreSQL 18 with TimescaleDB 2.31.0 and
+    # PostGIS 3.7, Stellio's own build.
+    image: docker.io/stellio/stellio-timescale-postgis@sha256:e363be12ff61ef49a44df78ade484b35e655711803d7d2ad72b4a6922d715007
+    environment:
+      POSTGRES_USER: stellio
+      POSTGRES_PASS: stellio
+      POSTGRES_DBNAME: stellio_search,stellio_subscription
+      POSTGRES_MULTIPLE_EXTENSIONS: postgis,timescaledb,pgcrypto
+      ACCEPT_TIMESCALE_TUNING: "TRUE"
+      # Each service keeps a connection pool for every tenant, and with the tenants above the default
+      # limit of 100 connections stops a service at startup with "too many clients already".
+      EXTRA_CONF: max_connections = 1000
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U stellio"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  search-service:
+    # This digest, and the two below, are the upstream `2.39.1` tags.
+    image: docker.io/stellio/stellio-search-service@sha256:4cf1b8ee5aa746e8f8581d29e40e172cadebd87dae36c0384c6772767c31c0c3
+    environment:
+      <<: *tenants
+      SPRING_PROFILES_ACTIVE: docker
+      # Every tenant's pool is built from this address, so its options bound each of them: one
+      # connection opened at startup, at most five in use.
+      SPRING_R2DBC_URL: r2dbc:pool:postgresql://postgres/stellio_search?initialSize=1&maxSize=5
+      SPRING_FLYWAY_URL: jdbc:postgresql://postgres/stellio_search
+      SPRING_R2DBC_USERNAME: stellio
+      SPRING_R2DBC_PASSWORD: stellio
+      APPLICATION_AUTHENTICATION_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  subscription-service:
+    image: docker.io/stellio/stellio-subscription-service@sha256:5cb6a0b7ac8f6247fb4b1c19d699ca43714eb9c507585e60e1a41ebe0186648a
+    # The subscription tests receive the broker's notifications on the host, at
+    # `host.docker.internal`. Docker Desktop resolves that name in every container; Docker on Linux,
+    # where CI runs, resolves it only when it is mapped to the host here.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *tenants
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_R2DBC_URL: r2dbc:pool:postgresql://postgres/stellio_subscription?initialSize=1&maxSize=5
+      SPRING_FLYWAY_URL: jdbc:postgresql://postgres/stellio_subscription
+      SPRING_R2DBC_USERNAME: stellio
+      SPRING_R2DBC_PASSWORD: stellio
+      APPLICATION_AUTHENTICATION_ENABLED: "false"
+      SUBSCRIPTION_ENTITY-SERVICE-URL: http://search-service:8083
+      SUBSCRIPTION_STELLIO_URL: http://localhost:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  api-gateway:
+    image: docker.io/stellio/stellio-api-gateway@sha256:b5bbf1246e937340d55234d0890ca5863990755d3cb900419b86d33dbcecd133
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    ports:
+      - "8080:8080"
+    depends_on:
+      - search-service
+      - subscription-service
+
+  # The Stellio images hold no shell to run a healthcheck in, so this container asks the gateway
+  # instead. It is healthy once a query passes through the gateway to the search service and back,
+  # which is what `docker compose up --wait` waits for.
+  ready:
+    # This digest is the upstream `8.24.0` tag.
+    image: docker.io/curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    command: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://api-gateway:8080/ngsi-ld/v1/types"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    depends_on:
+      - api-gateway

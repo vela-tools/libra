@@ -7,6 +7,7 @@
 //! proxy is pointed at) and signs tokens with the matching keys. The cache duration is set low so
 //! the proxy's scheduled refresh picks up a change within the test's lifetime. RFC 7517.
 
+use crate::group;
 use libra_test_harness::{
     identity::claims,
     origin::{CannedResponse, Origin},
@@ -73,7 +74,7 @@ fn poll_until(proxy: &Proxy, bearer: &str, done: impl Fn(StatusCode) -> bool) ->
 
 #[test]
 fn a_token_signed_by_a_freshly_rotated_key_is_accepted_after_refresh() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let current = SigningKey::generate("key-a");
     let rotated = SigningKey::generate("key-b");
     let jwks = Origin::serving("application/json", &SigningKey::jwks(&[&current]));
@@ -97,7 +98,7 @@ fn a_token_signed_by_a_freshly_rotated_key_is_accepted_after_refresh() {
 
 #[test]
 fn a_token_with_an_unknown_kid_is_refused_without_a_broker_hit() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let trusted = SigningKey::generate("key-a");
     let ghost = SigningKey::generate("ghost");
     let jwks = Origin::serving("application/json", &SigningKey::jwks(&[&trusted]));
@@ -113,7 +114,7 @@ fn a_token_with_an_unknown_kid_is_refused_without_a_broker_hit() {
 
 #[test]
 fn a_retired_key_no_longer_validates() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AUTHENTICATION);
     let retiring = SigningKey::generate("key-a");
     let replacement = SigningKey::generate("key-b");
     let jwks = Origin::serving("application/json", &SigningKey::jwks(&[&retiring]));

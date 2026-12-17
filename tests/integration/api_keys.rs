@@ -4,6 +4,7 @@
 //! The upstream is an origin of the test's own, so each test can see what the broker would be told
 //! about a key holder.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::StatusCode;
 use std::path::Path;
@@ -76,7 +77,7 @@ fn read(proxy: &Proxy, key: &str) -> StatusCode {
 
 #[test]
 fn a_key_reads_as_its_principal_and_the_broker_is_told_who_that_is() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&settings(&stack, &origin, &store.path().join("keys.db")));
@@ -106,7 +107,7 @@ fn a_key_reads_as_its_principal_and_the_broker_is_told_who_that_is() {
 
 #[test]
 fn a_deployment_with_api_keys_alone_accepts_a_key_and_refuses_a_jwt() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&ProxySettings {
@@ -126,7 +127,7 @@ fn a_deployment_with_api_keys_alone_accepts_a_key_and_refuses_a_jwt() {
 
 #[test]
 fn a_revoked_key_is_refused_from_the_next_request_without_a_restart() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&settings(&stack, &origin, &store.path().join("keys.db")));
@@ -140,7 +141,7 @@ fn a_revoked_key_is_refused_from_the_next_request_without_a_restart() {
 
 #[test]
 fn a_key_that_was_altered_or_never_issued_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&settings(&stack, &origin, &store.path().join("keys.db")));
@@ -162,7 +163,7 @@ fn a_key_that_was_altered_or_never_issued_is_refused() {
 
 #[test]
 fn a_principal_the_policy_does_not_name_is_authenticated_but_not_authorized() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&settings(&stack, &origin, &store.path().join("keys.db")));
@@ -202,7 +203,7 @@ effect = "allow"
 
 #[test]
 fn a_policy_naming_a_user_does_not_admit_a_principal_of_that_name() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&ProxySettings {
@@ -228,7 +229,7 @@ fn a_policy_naming_a_user_does_not_admit_a_principal_of_that_name() {
 
 #[test]
 fn a_second_instance_on_the_same_key_store_refuses_to_start() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let path = store.path().join("keys.db");
@@ -241,7 +242,7 @@ fn a_second_instance_on_the_same_key_store_refuses_to_start() {
 
 #[test]
 fn a_principal_named_as_an_administrator_or_holding_an_admin_role_passes_the_management_gate() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&settings(&stack, &origin, &store.path().join("keys.db")));
@@ -295,7 +296,7 @@ effect = "allow"
 
 #[test]
 fn a_key_holder_is_an_authenticated_caller_and_not_an_anonymous_one() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::API_KEYS);
     let origin = Origin::serving("application/json", ANSWER);
     let store = TempDir::new().expect("a temporary directory");
     let proxy = Proxy::start(&ProxySettings {

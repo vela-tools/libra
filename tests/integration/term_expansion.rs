@@ -13,6 +13,7 @@
 //! is what Libra decides, and a broker that cannot itself reach a context served from a test
 //! process would answer 503 to a request the proxy correctly allowed.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::StatusCode;
 
@@ -76,7 +77,7 @@ fn context_link(host: &Origin) -> String {
 
 #[test]
 fn an_alias_for_the_restricted_type_is_still_the_restricted_type() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let proxy = proxy_for(&stack, &host);
 
@@ -94,7 +95,7 @@ fn an_alias_for_the_restricted_type_is_still_the_restricted_type() {
 
 #[test]
 fn the_expanded_iri_reaches_the_same_decision_as_the_term() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let proxy = proxy_for(&stack, &host);
 
@@ -112,7 +113,7 @@ fn the_expanded_iri_reaches_the_same_decision_as_the_term() {
 
 #[test]
 fn a_caller_supplied_context_cannot_rename_its_way_into_a_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let proxy = proxy_for(&stack, &host);
 
@@ -137,7 +138,7 @@ fn a_caller_supplied_context_cannot_rename_its_way_into_a_restriction() {
 
 #[test]
 fn a_context_nothing_allows_fails_the_request_closed() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let proxy = proxy_for(&stack, &host);
 
@@ -158,7 +159,7 @@ fn a_context_nothing_allows_fails_the_request_closed() {
 
 #[test]
 fn a_type_no_policy_names_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let proxy = proxy_for(&stack, &host);
 
@@ -174,7 +175,7 @@ fn a_type_no_policy_names_is_refused() {
 
 #[test]
 fn an_inline_body_context_decides_what_a_written_attribute_is() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     let upstream = Origin::serving("application/json", "{}");
     let policies = format!(
@@ -243,7 +244,7 @@ attributes = ["speed"]
 
 #[test]
 fn an_attribute_restriction_survives_a_response_compacted_under_another_term() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     // What a broker returns when the caller's context compacts the restricted IRI under a term the
     // policy never names. A filter matching response keys as strings finds nothing to remove here.
@@ -336,7 +337,7 @@ fn entity_with_location(member: &str) -> String {
 
 #[test]
 fn a_context_writing_location_in_the_core_namespace_over_http_is_accepted_and_still_restricted() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     // The Smart Data Models context maps `location` this way. Read literally it redefines a core
     // term and every request sending it would be refused; it names the core `location`.
     let host = Origin::serving("application/ld+json", r#"{"@context":{"location":"http://uri.etsi.org/ngsi-ld/location"}}"#);
@@ -358,7 +359,7 @@ fn a_context_writing_location_in_the_core_namespace_over_http_is_accepted_and_st
 
 #[test]
 fn a_core_attribute_named_by_its_iri_over_http_is_still_omitted() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
     let host = Origin::serving("application/ld+json", CONTEXT);
     // What a broker that stored the attribute under the caller's `http` spelling returns to a
     // caller that sent no context: the member is the full IRI.

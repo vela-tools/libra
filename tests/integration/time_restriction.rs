@@ -4,9 +4,10 @@
 //! ask. This decides *what* they may ask about, by intersecting the window the request names with
 //! the window the policy allows and refusing when the intersection is empty.
 
+use crate::group;
 use jiff::{SignedDuration, Timestamp};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -64,7 +65,7 @@ fn hours_ago(hours: i64) -> String {
 
 #[test]
 fn a_temporal_query_inside_the_allowed_window_is_answered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy
@@ -87,7 +88,7 @@ fn a_temporal_query_inside_the_allowed_window_is_answered() {
 
 #[test]
 fn a_temporal_query_wholly_outside_the_allowed_window_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy
@@ -109,7 +110,7 @@ fn a_temporal_query_wholly_outside_the_allowed_window_is_refused() {
 
 #[test]
 fn a_malformed_instant_is_reported_rather_than_quietly_replaced() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     // Reading an unparseable bound as the policy's own bound would be safe with respect to the policy
@@ -125,7 +126,7 @@ fn a_malformed_instant_is_reported_rather_than_quietly_replaced() {
 
 #[test]
 fn a_request_carrying_no_window_cannot_be_narrowed_and_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     // A plain entity query has no window to intersect with, so a relative restriction has nothing
@@ -142,13 +143,13 @@ fn a_request_carrying_no_window_cannot_be_narrowed_and_is_refused() {
 
 #[test]
 fn values_in_window_answers_a_current_state_read_with_the_recent_observations_only() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let id = unique_id("Vehicle");
     create(
         &stack,
         None,
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 42, "observedAt": hours_ago(1) },
@@ -176,7 +177,7 @@ fn values_in_window_answers_a_current_state_read_with_the_recent_observations_on
 
 #[test]
 fn values_in_window_refuses_key_values_which_carry_nothing_to_date_a_value_by() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TIME_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, VALUES_IN_WINDOW));
 
     let response = proxy

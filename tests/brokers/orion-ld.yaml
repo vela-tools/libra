@@ -1,0 +1,50 @@
+# Orion-LD, one of the brokers the integration suite runs against, answering on port 1026: the
+# broker and the MongoDB server it keeps entities in.
+#
+# Orion-LD keeps temporal evolution (TRoE) only when started with `-troe` and a PostgreSQL server,
+# and this stack runs without it. With it, 1.14.0 failed to create the database of any tenant whose
+# name holds a hyphen, as every tenant the suite uses does, retried each for 30 seconds, and then
+# stopped with a segmentation fault partway through the suite. Without it, the temporal API has no
+# history to answer from, and the temporal tests say what Orion-LD answers instead.
+#
+# Nothing here is a deployment example. Credentials are fixed so the suite can reach them, and the
+# broker has no authentication of its own.
+
+name: libra-test-orion-ld
+
+services:
+  mongo:
+    # Every image is pinned by digest alone, as in the Scorpio stack beside this one. This digest is
+    # the upstream `4.4` tag, the version Orion-LD's installation guide runs it with.
+    image: docker.io/library/mongo@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+    healthcheck:
+      test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  broker:
+    # This digest is the upstream `1.14.0` tag. The image is published for amd64 only, so the
+    # platform is named: an arm64 host then runs it under emulation rather than refusing it.
+    image: docker.io/fiware/orion-ld@sha256:211359129c1f839d9d9e0979787bf9413fe7fee9ef98bf18b1df90b4856694aa
+    platform: linux/amd64
+    # The image's entrypoint already passes `-multiservice`, which serves the `NGSILD-Tenant` header
+    # and creates a tenant on its first write; these options are added to it. `-experimental`
+    # selects the implementation Orion-LD develops the newer parts of the API in.
+    command: ["-dbhost", "mongo", "-experimental"]
+    ports:
+      - "1026:1026"
+    # The subscription tests receive the broker's notifications on the host, at
+    # `host.docker.internal`. Docker Desktop resolves that name in every container; Docker on Linux,
+    # where CI runs, resolves it only when it is mapped to the host here.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:1026/ngsi-ld/v1/types || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s

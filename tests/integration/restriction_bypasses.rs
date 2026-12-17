@@ -7,6 +7,7 @@
 //! type, and an answer carrying an entity of two types. An origin stands in for the broker, so a
 //! refusal shows as a request that never arrived.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::{Method, StatusCode, blocking::Response};
 
@@ -85,7 +86,7 @@ fn answer(proxy: &Proxy, method: Method, path: &str, body: Option<&str>) -> (Sta
 
 #[test]
 fn ordering_by_a_hidden_attribute_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let origin = Origin::serving("application/json", "[]");
     let proxy = proxy(&stack, &origin, OMIT_LOCATION);
 
@@ -102,7 +103,7 @@ fn ordering_by_a_hidden_attribute_is_refused() {
 
 #[test]
 fn a_hidden_geometry_property_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let origin = Origin::serving("application/geo+json", "{}");
     let proxy = proxy(&stack, &origin, OMIT_LOCATION);
 
@@ -114,7 +115,7 @@ fn a_hidden_geometry_property_is_refused() {
 
 #[test]
 fn an_omit_restricted_caller_cannot_delete_a_whole_entity() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy(&stack, &origin, OMIT_LOCATION);
 
@@ -128,7 +129,7 @@ fn an_omit_restricted_caller_cannot_delete_a_whole_entity() {
 
 #[test]
 fn a_temporal_read_by_creation_time_is_refused_under_a_time_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let origin = Origin::serving("application/json", "[]");
     let proxy = proxy(&stack, &origin, LAST_DAY);
 
@@ -141,7 +142,7 @@ fn a_temporal_read_by_creation_time_is_refused_under_a_time_restriction() {
 
 #[test]
 fn a_type_restricted_caller_cannot_page_through_an_entity_map() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let origin = Origin::serving("application/json", "[]");
     let proxy = proxy(&stack, &origin, VEHICLES);
 
@@ -158,7 +159,7 @@ fn a_type_restricted_caller_cannot_page_through_an_entity_map() {
 
 #[test]
 fn a_batch_update_cannot_overwrite_an_entity_of_a_forbidden_type() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     // Whatever is asked, the origin answers with an entity stored as `Secret`, as the broker would
     // answer the pre-flight for the entity the batch names.
     // The identifier does not spell the type, so a refusal that names `Secret` can only have read it
@@ -177,7 +178,7 @@ fn a_batch_update_cannot_overwrite_an_entity_of_a_forbidden_type() {
 
 #[test]
 fn a_broker_answer_with_an_entity_of_two_types_is_judged_per_entity() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::RESTRICTION_BYPASSES);
     let answer = r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"},{"id":"urn:ngsi-ld:Vehicle:2","type":["Vehicle","Secret"]}]"#;
     let origin = Origin::serving("application/json", answer);
     let proxy = proxy(&stack, &origin, VEHICLES);

@@ -4,6 +4,7 @@
 //! every instant that made it. The restriction is worth nothing unless the method and the period
 //! are both checked, because either one alone lets the caller reconstruct what the other hides.
 
+use crate::group;
 use jiff::Timestamp;
 use libra_test_harness::{identity::token, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
@@ -46,7 +47,7 @@ fn query(aggregation: &str) -> String {
 
 #[test]
 fn a_temporal_query_asking_for_no_aggregation_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AGGREGATION_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy.get(&query("")).bearer_auth(token("writer")).send().expect("the proxy should answer");
@@ -60,7 +61,7 @@ fn a_temporal_query_asking_for_no_aggregation_is_refused() {
 
 #[test]
 fn methods_without_aggregated_values_are_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AGGREGATION_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     // Without `aggregatedValues` the broker ignores the methods and answers with every instance.
@@ -75,7 +76,7 @@ fn methods_without_aggregated_values_are_refused() {
 
 #[test]
 fn a_method_the_policy_does_not_allow_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AGGREGATION_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy
@@ -93,7 +94,7 @@ fn a_method_the_policy_does_not_allow_is_refused() {
 
 #[test]
 fn a_period_finer_than_the_minimum_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AGGREGATION_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     // Per-minute averages over a slow-moving series are the series. The minimum period is the
@@ -109,7 +110,7 @@ fn a_period_finer_than_the_minimum_is_refused() {
 
 #[test]
 fn an_aggregation_the_policy_allows_is_answered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::AGGREGATION_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy

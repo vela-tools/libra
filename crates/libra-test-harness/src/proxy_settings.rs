@@ -94,9 +94,16 @@ impl ProxySettings {
     /// accepted, and nothing allowed that no policy allows.
     #[must_use]
     pub fn new(stack: &Endpoints, policies: &str) -> Self {
+        Self::fronting(stack.broker.clone(), policies) // the settings own their address, the endpoints are borrowed
+    }
+
+    /// The same settings in front of `upstream`, for a suite that runs no broker and has an origin
+    /// stand in for one.
+    #[must_use]
+    pub fn fronting(upstream: Url, policies: &str) -> Self {
         Self {
             policies: policies.to_owned(),
-            upstream: stack.broker.clone(), // the settings own their address, the endpoints are borrowed
+            upstream,
             tenant_policy: "allow-public",
             default_effect: "deny",
             unsatisfiable_accept: "forward",

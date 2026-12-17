@@ -4,6 +4,7 @@
 //! rather than a routing detail. Anything that lets a caller change or remove it after the decision
 //! has been made is an escalation, which is why the last test here is written in raw bytes.
 
+use crate::group;
 use libra_test_harness::{identity::token, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
 
@@ -27,7 +28,7 @@ effect = "allow"
 
 #[test]
 fn a_policy_for_one_tenant_does_not_allow_another() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
     let bearer = token("writer");
 
@@ -50,7 +51,7 @@ fn a_policy_for_one_tenant_does_not_allow_another() {
 
 #[test]
 fn naming_no_tenant_does_not_satisfy_a_tenant_condition() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
 
     let response = proxy.get(QUERY).bearer_auth(token("writer")).send().expect("the proxy should answer");
@@ -60,7 +61,7 @@ fn naming_no_tenant_does_not_satisfy_a_tenant_condition() {
 
 #[test]
 fn the_untenanted_selector_matches_a_request_that_names_no_tenant() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let policies = r#"
 [[policy]]
 id = "untenanted-read"
@@ -89,7 +90,7 @@ effect = "allow"
 
 #[test]
 fn an_empty_tenant_header_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
 
     let response = proxy
@@ -108,7 +109,7 @@ fn an_empty_tenant_header_is_refused() {
 
 #[test]
 fn a_repeated_tenant_header_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
 
     // Two values, one of which a policy allows. Whichever the proxy picked, something downstream
@@ -126,7 +127,7 @@ fn a_repeated_tenant_header_is_refused() {
 
 #[test]
 fn a_request_with_no_tenant_is_refused_when_the_header_is_required() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let settings = ProxySettings {
         tenant_policy: "require-header",
         ..ProxySettings::new(&stack, ONE_TENANT)
@@ -140,7 +141,7 @@ fn a_request_with_no_tenant_is_refused_when_the_header_is_required() {
 
 #[test]
 fn a_connection_header_cannot_remove_the_tenant_from_the_request() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TENANTS);
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
     let bearer = token("writer");
 

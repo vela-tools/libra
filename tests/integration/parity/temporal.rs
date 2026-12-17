@@ -4,13 +4,16 @@
 //! - An attribute with multiple `datasetId` instances is removed as a unit under omit.
 //! - A temporal entity read matches direct Scorpio minus the omitted attribute's entire instance array.
 
-use crate::parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, seed_temporal_vehicle};
+use crate::{
+    group,
+    parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, seed_temporal_vehicle},
+};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::Endpoints,
+    stack::{BrokerKind, Endpoints},
 };
 use reqwest::StatusCode;
 use serde_json::json;
@@ -22,7 +25,7 @@ fn seed_multi_dataset_vehicle(stack: &Endpoints, tenant: Option<&str>, id: &str)
         stack,
         tenant,
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "brand": { "type": "Property", "value": "Volvo" },
@@ -44,7 +47,7 @@ fn seed_multi_dataset_vehicle(stack: &Endpoints, tenant: Option<&str>, id: &str)
 
 #[test]
 fn a_multi_dataset_attribute_is_removed_as_a_unit() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
     let id = unique_id("Vehicle");
     seed_multi_dataset_vehicle(&stack, Some(TENANT), &id);
 
@@ -71,7 +74,10 @@ fn a_multi_dataset_attribute_is_removed_as_a_unit() {
 
 #[test]
 fn a_temporal_read_matches_direct_minus_the_omitted_instance_array() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::TEMPORAL_API);
+    if stack.kind == BrokerKind::OrionLd {
+        return stack.untested("keeps no temporal evolution: its stack runs without TRoE, which crashed 1.14.0");
+    }
     let id = unique_id("Vehicle");
     seed_temporal_vehicle(&stack, Some(TENANT), &id);
 

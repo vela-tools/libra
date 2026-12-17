@@ -34,7 +34,7 @@ Report privately through [GitHub private vulnerability reporting](https://github
 - Any potential impact you have identified
 - Optionally, a suggested fix
 
-Leave out real keys, tokens and tenant data. A reproduction against the test broker in `tests/docker-compose.yaml` is ideal.
+Leave out real keys, tokens and tenant data. A reproduction against one of the test brokers in `tests/brokers` is ideal.
 
 You should receive an acknowledgement within **2 working days** (Monday to Friday, EU CET/CEST hours).
 

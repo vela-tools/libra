@@ -7,7 +7,15 @@
 //! in its `propertyNames` and `relationshipNames`. Scorpio refuses a registration query that names
 //! no selector, so every listing here carries `type`.
 
-use libra_test_harness::{broker::unique_id, identity::token, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints, tenant_creation};
+use crate::group;
+use libra_test_harness::{
+    broker::unique_id,
+    identity::token,
+    proxy::Proxy,
+    proxy_settings::ProxySettings,
+    stack::{BrokerKind, Endpoints},
+    tenant_creation,
+};
 use reqwest::{StatusCode, blocking::Client};
 use serde_json::{Value, json};
 
@@ -118,7 +126,7 @@ fn create_through(proxy: &Proxy, registration: &Value) -> StatusCode {
 
 #[test]
 fn a_type_restriction_shows_and_accepts_only_registrations_of_allowed_types() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
     let (vehicle, building) = seed_both(&stack);
     let proxy = Proxy::start(&ProxySettings::new(
         &stack,
@@ -145,7 +153,7 @@ fn a_type_restriction_shows_and_accepts_only_registrations_of_allowed_types() {
 
 #[test]
 fn a_scope_restriction_shows_and_accepts_only_registrations_in_allowed_scopes() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
     let (vehicle, building) = seed_both(&stack);
     let proxy = Proxy::start(&ProxySettings::new(
         &stack,
@@ -155,8 +163,14 @@ fn a_scope_restriction_shows_and_accepts_only_registrations_in_allowed_scopes() 
     let (status, answer) = read(&proxy, LISTING);
     assert_eq!(status, StatusCode::OK, "{answer}");
     let shown = listed(&answer, &[&vehicle, &building]);
-    assert_eq!(shown.len(), 1, "only the Madrid registration is shown: {answer}");
-    assert_eq!(shown[0].get("id").and_then(Value::as_str), Some(vehicle.as_str()));
+    if stack.kind == BrokerKind::Stellio {
+        // Stellio holds no scope for either registration, so neither is inside an allowed scope.
+        stack.unsupported("keeps no `scope` on a registration, and refuses `scopeQ` on registrations (501)");
+        assert!(shown.is_empty(), "no registration is shown: {answer}");
+    } else {
+        assert_eq!(shown.len(), 1, "only the Madrid registration is shown: {answer}");
+        assert_eq!(shown[0].get("id").and_then(Value::as_str), Some(vehicle.as_str()));
+    }
 
     // A hidden registration is answered exactly as an absent one, so its identifier discloses nothing.
     let (status, _) = read(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{building}"));
@@ -172,7 +186,7 @@ fn a_scope_restriction_shows_and_accepts_only_registrations_in_allowed_scopes() 
 
 #[test]
 fn an_attribute_restriction_narrows_the_names_a_registration_lists() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
     let (vehicle, _) = seed_both(&stack);
     let proxy = Proxy::start(&ProxySettings::new(
         &stack,

@@ -4,8 +4,9 @@
 //! broker. The restriction is therefore only as good as what that preflight does when the broker
 //! answers something other than the entity, which must never let the request through.
 
+use crate::group;
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::address,
     proxy::Proxy,
@@ -43,7 +44,7 @@ fn seed(stack: &Endpoints, kind: &str) -> String {
         stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": kind,
             "name": { "type": "Property", "value": "seeded" }
@@ -55,7 +56,7 @@ fn seed(stack: &Endpoints, kind: &str) -> String {
 
 #[test]
 fn a_query_for_the_allowed_type_is_answered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     seed(&stack, "Vehicle");
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
@@ -71,7 +72,7 @@ fn a_query_for_the_allowed_type_is_answered() {
 
 #[test]
 fn a_query_for_another_type_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     let response = proxy
@@ -86,7 +87,7 @@ fn a_query_for_another_type_is_refused() {
 
 #[test]
 fn a_by_id_read_of_the_allowed_type_is_answered() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let id = seed(&stack, "Vehicle");
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
@@ -114,7 +115,7 @@ fn read_by_id(proxy: &Proxy, id: &str) -> (StatusCode, String) {
 
 #[test]
 fn a_by_id_read_of_another_type_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let id = seed(&stack, "Building");
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
@@ -130,7 +131,7 @@ fn a_by_id_read_of_another_type_is_refused() {
 
 #[test]
 fn an_entity_of_another_type_is_answered_exactly_as_one_that_does_not_exist() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let hidden = seed(&stack, "Building");
     let absent = unique_id("Building");
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
@@ -183,7 +184,7 @@ fn stored_name(stack: &Endpoints, id: &str) -> Option<Value> {
 
 #[test]
 fn a_write_whose_context_is_in_the_body_is_judged_by_the_type_the_broker_stores() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let id = seed(&stack, "Building");
     let proxy = Proxy::start(&ProxySettings::new(&stack, VEHICLE_READS_AND_WRITES));
 
@@ -206,7 +207,7 @@ fn a_write_whose_context_is_in_the_body_is_judged_by_the_type_the_broker_stores(
 
 #[test]
 fn a_read_whose_context_link_is_not_the_first_link_header_is_judged_by_the_type_the_broker_stores() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let id = seed(&stack, "Building");
     let settings = ProxySettings {
         preloaded_contexts: vec![(address(RENAMING_CONTEXT_URL), format!(r#"{{"@context":{RENAMING_CONTEXT}}}"#))],
@@ -234,7 +235,7 @@ fn a_read_whose_context_link_is_not_the_first_link_header_is_judged_by_the_type_
 
 #[test]
 fn a_by_id_read_of_an_entity_that_is_not_there_is_not_permission() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
     let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
 
     // The preflight cannot establish the type, so the restriction cannot be applied. Reading a

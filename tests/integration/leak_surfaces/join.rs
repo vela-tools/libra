@@ -12,14 +12,18 @@
 //! projection that removes the member a linked entity is judged by, and anything linked in a
 //! subscription, whose notifications go straight from the broker to the endpoint.
 
-use crate::parity::harness::{direct_get_raw, proxied_get_raw, unique_tenant};
+use crate::{
+    divergence,
+    group,
+    parity::harness::{direct_get_raw, proxied_get_raw},
+};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::Endpoints,
+    stack::{BrokerKind, Endpoints},
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -59,7 +63,7 @@ impl Fleet {
     /// Seeds the fleet in a tenant of its own.
     fn seed(stack: &Endpoints, prefix: &str) -> Self {
         let fleet = Self {
-            tenant: unique_tenant(prefix),
+            tenant: stack.own_tenant(prefix),
             vehicle: unique_id("Vehicle"),
             berlin: unique_id("OffStreetParking"),
             madrid: unique_id("OffStreetParking"),
@@ -75,7 +79,7 @@ impl Fleet {
             stack,
             Some(&fleet.tenant),
             &json!({
-                "@context": CORE_CONTEXT,
+                "@context": SEED_CONTEXT,
                 "id": fleet.vehicle,
                 "type": "Vehicle",
                 "scope": "/Madrid/Gardens/Fleet",
@@ -96,7 +100,7 @@ impl Fleet {
             stack,
             Some(&self.tenant),
             &json!({
-                "@context": CORE_CONTEXT,
+                "@context": SEED_CONTEXT,
                 "id": id,
                 "type": entity_type,
                 "scope": scope,
@@ -174,7 +178,7 @@ fn origin_proxy(stack: &Endpoints, origin: &Origin, policies: &str) -> Proxy {
 
 #[test]
 fn a_type_restricted_join_withholds_the_linked_entity_of_another_type() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-type");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
 
@@ -197,11 +201,15 @@ fn a_type_restricted_join_withholds_the_linked_entity_of_another_type() {
 
 #[test]
 fn a_scope_restricted_join_withholds_the_linked_entity_in_another_scope() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-scope");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", SCOPE_RESTRICTION));
 
     let (status, inline) = fleet.read(&proxy, "/ngsi-ld/v1/entities?type=Vehicle&join=inline&joinLevel=1");
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{inline}");
+        return;
+    }
     assert_eq!(status, StatusCode::OK, "{inline}");
     let vehicle = fleet.vehicle_in(&inline);
     assert_eq!(linked(vehicle, "isParked"), None, "the car park in Berlin is withheld: {vehicle}");
@@ -219,7 +227,7 @@ fn a_scope_restricted_join_withholds_the_linked_entity_in_another_scope() {
 
 #[test]
 fn an_attribute_restricted_join_hides_the_attribute_on_linked_entities_too() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-attribute");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", ATTRIBUTE_RESTRICTION));
 
@@ -243,7 +251,7 @@ fn an_attribute_restricted_join_hides_the_attribute_on_linked_entities_too() {
 /// refusal is what keeps the Building from the caller.
 #[test]
 fn an_inline_join_is_refused_in_every_spelling_of_the_simplified_representation() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-simplified");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
 
@@ -253,11 +261,17 @@ fn an_inline_join_is_refused_in_every_spelling_of_the_simplified_representation(
         let (direct_status, _, direct) = direct_get_raw(&stack, Some(&fleet.tenant), &path, &[]);
         let direct: Value = serde_json::from_slice(&direct).expect("the broker's answer should be JSON");
         assert_eq!(direct_status, StatusCode::OK, "{query}: {direct}");
-        assert_eq!(
-            fleet.vehicle_in(&direct)["storedIn"]["type"],
-            "Building",
-            "{query}: the broker inlines the linked Building in place of the Relationship: {direct}"
-        );
+        if stack.kind == BrokerKind::OrionLd {
+            // The Building is not inlined, so it is not in the broker's answer either way. The
+            // refusal below is still what keeps it from a broker that inlines it.
+            stack.deviates("does not inline a linked entity in the simplified representation");
+        } else {
+            assert_eq!(
+                fleet.vehicle_in(&direct)["storedIn"]["type"],
+                "Building",
+                "{query}: the broker inlines the linked Building in place of the Relationship: {direct}"
+            );
+        }
 
         let (status, answer) = fleet.read(&proxy, &path);
         assert_eq!(status, StatusCode::FORBIDDEN, "{query}: {answer}");
@@ -284,7 +298,7 @@ fn an_inline_join_is_refused_in_every_spelling_of_the_simplified_representation(
 /// representation however that is spelled.
 #[test]
 fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-simplified-flat");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
 
@@ -293,7 +307,11 @@ fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
 
         assert_eq!(status, StatusCode::OK, "{query}: {flat}");
         assert!(entity(&flat, &fleet.building).is_none(), "{query}: the linked Building is withheld: {flat}");
-        assert!(entity(&flat, &fleet.madrid).is_some(), "{query}: a linked car park is shown: {flat}");
+        if stack.kind == BrokerKind::OrionLd {
+            stack.deviates("adds no linked entity to a flat join in the simplified representation");
+        } else {
+            assert!(entity(&flat, &fleet.madrid).is_some(), "{query}: a linked car park is shown: {flat}");
+        }
         assert_eq!(
             entity(&flat, &fleet.vehicle).map(|vehicle| &vehicle["speed"]),
             Some(&json!(42)),
@@ -304,7 +322,7 @@ fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
 
 #[test]
 fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-body");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", SCOPE_RESTRICTION));
 
@@ -316,6 +334,11 @@ fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
         .send()
         .expect("proxy should answer");
 
+    if stack.kind == BrokerKind::OrionLd {
+        stack.unsupported("no `join` in a query body (400)");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        return;
+    }
     assert_eq!(response.status(), StatusCode::OK);
     let answer: Value = response.json().expect("the answer should be JSON");
     assert!(entity(&answer, &fleet.berlin).is_none(), "the car park in Berlin is withheld: {answer}");
@@ -324,7 +347,7 @@ fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
 
 #[test]
 fn an_unrestricted_join_answer_is_the_brokers_byte_for_byte() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let fleet = Fleet::seed(&stack, "join-parity");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", ""));
     let writer = token("writer");
@@ -343,7 +366,7 @@ fn an_unrestricted_join_answer_is_the_brokers_byte_for_byte() {
 
 #[test]
 fn a_join_whose_projection_removes_what_linked_entities_are_judged_by_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
     let origin = Origin::serving("application/json", "[]");
 
     for (restriction, query) in [
@@ -351,7 +374,7 @@ fn a_join_whose_projection_removes_what_linked_entities_are_judged_by_is_refused
         (TYPE_RESTRICTION, "type=Vehicle&join=flat&joinLevel=1&omit=type"),
         (SCOPE_RESTRICTION, "type=Vehicle&join=flat&joinLevel=1&omit=scope"),
     ] {
-        let tenant = unique_tenant("join-projection");
+        let tenant = stack.own_tenant("join-projection");
         let proxy = origin_proxy(&stack, &origin, &policies(&tenant, "read", restriction));
 
         let response = proxy
@@ -369,10 +392,10 @@ fn a_join_whose_projection_removes_what_linked_entities_are_judged_by_is_refused
 
 #[test]
 fn a_join_no_answer_can_be_judged_against_is_refused_for_a_restricted_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
 
     for (dimension, restriction) in RESTRICTIONS {
-        let tenant = unique_tenant("join-refused");
+        let tenant = stack.own_tenant("join-refused");
         let origin = Origin::serving("application/json", r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"}]"#);
         let proxy = origin_proxy(&stack, &origin, &policies(&tenant, "read", restriction));
 
@@ -419,10 +442,10 @@ fn unservable_query_bodies() -> [Value; 3] {
 
 #[test]
 fn an_unservable_join_in_a_batch_query_body_is_refused_for_a_restricted_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
 
     for (dimension, restriction) in RESTRICTIONS {
-        let tenant = unique_tenant("join-body-refused");
+        let tenant = stack.own_tenant("join-body-refused");
         let origin = Origin::serving("application/json", "[]");
         let proxy = origin_proxy(&stack, &origin, &policies(&tenant, "read", restriction));
 
@@ -471,10 +494,10 @@ fn subscriptions() -> [Value; 4] {
 /// delivered linked entities no layer ever saw.
 #[test]
 fn a_join_in_a_subscription_is_refused_for_a_restricted_caller() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
 
     for (dimension, restriction) in RESTRICTIONS {
-        let tenant = unique_tenant("join-sub-refused");
+        let tenant = stack.own_tenant("join-sub-refused");
         let origin = Origin::serving("application/json", r#"{"id":"urn:ngsi-ld:Subscription:1"}"#);
         let proxy = origin_proxy(&stack, &origin, &policies(&tenant, "write", restriction));
 
@@ -501,8 +524,8 @@ fn a_join_in_a_subscription_is_refused_for_a_restricted_caller() {
 /// A caller no policy narrows keeps Linked Entity Retrieval: the body reaches the broker unchanged.
 #[test]
 fn a_join_in_a_batch_query_body_reaches_the_broker_for_an_unrestricted_caller() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("join-body-allowed");
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
+    let tenant = stack.own_tenant("join-body-allowed");
     let origin = Origin::serving("application/json", "[]");
     let proxy = origin_proxy(&stack, &origin, &policies(&tenant, "read", ""));
 

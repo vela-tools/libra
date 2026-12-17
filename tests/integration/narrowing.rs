@@ -6,8 +6,9 @@
 //! under an attribute restriction is checked name by name and forwarded. Scorpio answers a linked
 //! `q` path with an empty array whatever it matches, so that case is asserted against an origin.
 
+use crate::{divergence, group};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -48,7 +49,7 @@ fn seed(stack: &Endpoints, kind: &str, scope: &str) -> String {
         stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": kind,
             "scope": scope,
@@ -82,7 +83,7 @@ fn read(proxy: &Proxy, path: &str) -> (StatusCode, Value) {
 
 #[test]
 fn a_type_selection_allowed_in_part_answers_with_the_allowed_type_only() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::QUERY_NARROWING);
     let vehicle = seed(&stack, "Vehicle", "/Madrid/Gardens/A");
     let building = seed(&stack, "Building", "/Madrid/Gardens/A");
     let proxy = Proxy::start(&ProxySettings::new(
@@ -102,7 +103,7 @@ fn a_type_selection_allowed_in_part_answers_with_the_allowed_type_only() {
 
 #[test]
 fn a_scope_disjunction_allowed_in_part_answers_with_the_allowed_scope_only() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::QUERY_NARROWING);
     let madrid = seed(&stack, "Garden", "/Madrid/Gardens/Retiro");
     let berlin = seed(&stack, "Garden", "/Berlin/Tiergarten");
     let proxy = Proxy::start(&ProxySettings::new(
@@ -115,6 +116,10 @@ fn a_scope_disjunction_allowed_in_part_answers_with_the_allowed_scope_only() {
         &format!("/ngsi-ld/v1/entities?id={madrid},{berlin}&type=Garden&scopeQ=/Madrid/Gardens/%23%7C/Berlin/%23"),
     );
 
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        return;
+    }
     assert_eq!(status, StatusCode::OK, "{answer}");
     let found = identifiers(&answer);
     assert!(found.contains(&madrid.as_str()), "{answer}");
@@ -123,7 +128,7 @@ fn a_scope_disjunction_allowed_in_part_answers_with_the_allowed_scope_only() {
 
 #[test]
 fn a_batch_query_body_projection_naming_a_forbidden_attribute_is_narrowed() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::QUERY_NARROWING);
     let id = seed(&stack, "Vehicle", "/Madrid/Gardens/A");
     let proxy = Proxy::start(&ProxySettings::new(
         &stack,
@@ -148,7 +153,7 @@ fn a_batch_query_body_projection_naming_a_forbidden_attribute_is_narrowed() {
 
 #[test]
 fn a_linked_filter_path_is_forwarded_under_an_attribute_restriction_and_refused_under_a_type_restriction() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::QUERY_NARROWING);
     let upstream = Origin::serving("application/json", "[]");
     let path = "/ngsi-ld/v1/entities?type=Vehicle&q=isParked%7Bname%7D==%22Downtown%22";
 

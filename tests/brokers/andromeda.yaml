@@ -1,0 +1,43 @@
+# Andromeda, one of the brokers the integration suite runs against, answering on port 1056: the
+# broker and its PostgreSQL server, as in Andromeda's own compose file.
+#
+# Nothing here is a deployment example. Credentials are fixed so the suite can reach them, and the
+# broker has no authentication of its own.
+
+name: libra-test-andromeda
+
+services:
+  postgresql:
+    # Every image is pinned by digest alone, as in the Scorpio stack beside this one. This digest is
+    # the upstream `18.7-timescaledb2.32.2-postgis3.7.0-tsl` tag, the server Andromeda 1.1.1 runs on.
+    image: ghcr.io/mskvarc/postgresql@sha256:4624e6747540658c2d4cbfb1c6a09ae47eee67bc6e2f28b235fdefba6b630f26
+    environment:
+      POSTGRES_USER: andromeda
+      POSTGRES_PASSWORD: andromeda
+      POSTGRES_DB: andromeda
+    # The image tunes PostgreSQL to these limits; without them it tunes for the whole host.
+    mem_limit: 4g
+    cpus: 2
+    # Every tenant is a database of its own, and dynamic shared memory grows with them. Docker's
+    # default /dev/shm is 64 MB.
+    shm_size: 1gb
+
+  broker:
+    # This digest is the upstream `1.1.1` tag.
+    image: ghcr.io/mskvarc/andromeda@sha256:4b7720c2b178aac96ffa931546ea10d7219e02480eb7da23ac6bff284796a048
+    environment:
+      ANDROMEDA__DATABASE__CONNECTION: postgres://andromeda:andromeda@postgresql:5432/andromeda
+    ports:
+      - "1056:1056"
+    # The subscription tests receive the broker's notifications on the host, at
+    # `host.docker.internal`. Docker Desktop resolves that name in every container; Docker on Linux,
+    # where CI runs, resolves it only when it is mapped to the host here.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    # The image's own healthcheck, run every 5 seconds rather than every 30, so that
+    # `docker compose up --wait` returns soon after the broker is ready.
+    healthcheck:
+      interval: 5s

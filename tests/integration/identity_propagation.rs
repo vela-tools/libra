@@ -6,6 +6,7 @@
 //! observable from the other side, which is why these tests put an origin of their own where the
 //! broker would be.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 
 /// Whatever the origin is asked for, it answers with this.
@@ -64,7 +65,7 @@ fn proxy_to(stack: &Endpoints, origin: &Origin) -> Proxy {
 
 #[test]
 fn the_caller_reaches_the_broker_in_the_identity_headers() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
 
@@ -91,7 +92,7 @@ fn the_caller_reaches_the_broker_in_the_identity_headers() {
 
 #[test]
 fn a_jwt_caller_is_described_by_what_its_token_says_and_nothing_else() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let settings = ProxySettings {
         upstream: origin.address(),
@@ -122,7 +123,7 @@ fn a_jwt_caller_is_described_by_what_its_token_says_and_nothing_else() {
 
 #[test]
 fn an_inbound_identity_header_is_replaced_rather_than_forwarded() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
 
@@ -143,7 +144,7 @@ fn an_inbound_identity_header_is_replaced_rather_than_forwarded() {
 
 #[test]
 fn an_inbound_identity_header_is_removed_when_there_is_nothing_to_replace_it_with() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
 
@@ -171,7 +172,7 @@ fn an_inbound_identity_header_is_removed_when_there_is_nothing_to_replace_it_wit
 
 #[test]
 fn a_hop_by_hop_header_does_not_reach_the_broker() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
     let bearer = token("writer");
@@ -190,7 +191,7 @@ fn a_hop_by_hop_header_does_not_reach_the_broker() {
 
 #[test]
 fn the_hop_is_recorded_for_the_broker() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
 
@@ -207,7 +208,7 @@ fn the_hop_is_recorded_for_the_broker() {
 
 #[test]
 fn the_broker_never_sees_the_callers_credential() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
 
@@ -227,7 +228,7 @@ fn the_broker_never_sees_the_callers_credential() {
 
 #[test]
 fn two_authorization_headers_are_refused_before_anything_is_forwarded() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::IDENTITY_PROPAGATION);
     let origin = Origin::serving("application/json", ANSWER);
     let proxy = proxy_to(&stack, &origin);
     let credential = format!("Bearer {}", token("writer"));

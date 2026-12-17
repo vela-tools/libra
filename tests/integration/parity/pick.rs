@@ -4,9 +4,12 @@
 //! (`id`, `type`, `@context`), removing every other attribute. The retained
 //! attributes must match the direct Scorpio response exactly.
 
-use crate::parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, unique_tenant};
+use crate::{
+    group,
+    parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get},
+};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -23,7 +26,7 @@ fn seed_entity_with_name(stack: &Endpoints, tenant: Option<&str>, id: &str) {
         stack,
         tenant,
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "name": { "type": "Property", "value": "Express" },
@@ -51,7 +54,7 @@ fn assert_projected_to_structural_and_name(proxied: &Value, entity: &Value, mess
 
 #[test]
 fn a_pick_keeps_only_the_named_attributes_plus_structural() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_entity_with_name(&stack, Some(TENANT), &id);
 
@@ -78,8 +81,8 @@ fn a_pick_keeps_only_the_named_attributes_plus_structural() {
 
 #[test]
 fn a_pick_over_a_collection_keeps_only_the_named_attributes() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("collpick");
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let tenant = stack.own_tenant("collpick");
     let id1 = unique_id("Vehicle");
     let id2 = unique_id("Vehicle");
     seed_entity_with_name(&stack, Some(&tenant), &id1);
@@ -115,7 +118,7 @@ fn a_pick_over_a_collection_keeps_only_the_named_attributes() {
 
 #[test]
 fn a_pick_in_concise_and_key_values() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = unique_id("Vehicle");
     seed_entity_with_name(&stack, Some(TENANT), &id);
 

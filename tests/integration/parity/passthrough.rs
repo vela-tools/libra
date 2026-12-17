@@ -4,7 +4,10 @@
 //! Parity here is byte-identical: the raw response bytes received from direct Scorpio
 //! must match the proxied bytes bit for bit, across representations and media types.
 
-use crate::parity::harness::{direct_get_raw, proxied_get_raw, seed_standard_vehicle, unrestricted_policy};
+use crate::{
+    group,
+    parity::harness::{direct_get_raw, proxied_get_raw, seed_standard_vehicle, unrestricted_policy},
+};
 use libra_test_harness::{
     broker::unique_id,
     identity::token,
@@ -18,7 +21,7 @@ const TENANT: &str = "fleet";
 
 #[test]
 fn an_unrestricted_entity_read_is_byte_identical() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PASS_THROUGH);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -37,7 +40,7 @@ fn an_unrestricted_entity_read_is_byte_identical() {
 
 #[test]
 fn an_unrestricted_collection_read_is_byte_identical() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PASS_THROUGH);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -58,7 +61,7 @@ fn an_unrestricted_collection_read_is_byte_identical() {
 
 #[test]
 fn an_unrestricted_read_is_byte_identical_across_representations() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PASS_THROUGH);
     let id = unique_id("Vehicle");
     seed_standard_vehicle(&stack, Some(TENANT), &id);
 
@@ -91,7 +94,7 @@ fn an_unrestricted_read_is_byte_identical_across_representations() {
 
 #[test]
 fn an_unrestricted_response_keeps_broker_compression() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::PASS_THROUGH);
     let canned_body = r#"{"id":"urn:ngsi-ld:Vehicle:canned","type":"Vehicle","speed":100}"#;
     let origin = Origin::replying(&CannedResponse {
         status: 200,

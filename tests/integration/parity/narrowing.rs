@@ -5,9 +5,13 @@
 //! Also includes fault-injection proving that Libra withholds an entity the broker returned outside
 //! the allowed scope.
 
-use crate::parity::harness::{assert_same_except, direct_get, proxied_get, unique_tenant};
+use crate::{
+    divergence,
+    group,
+    parity::harness::{assert_same_except, direct_get, proxied_get},
+};
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -25,7 +29,7 @@ fn seed_scoped_garden(stack: &Endpoints, tenant: &str, scope: &str) -> String {
         stack,
         Some(tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Garden",
             "scope": scope,
@@ -41,7 +45,7 @@ fn seed_typed_entity(stack: &Endpoints, tenant: &str, entity_type: &str) -> Stri
         stack,
         Some(tenant),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": entity_type,
             "name": { "type": "Property", "value": "seeded" }
@@ -52,11 +56,12 @@ fn seed_typed_entity(stack: &Endpoints, tenant: &str, entity_type: &str) -> Stri
 
 #[test]
 fn a_scoped_collection_matches_the_direct_scoped_query() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("scoped");
-    seed_scoped_garden(&stack, &tenant, "/A/1");
-    seed_scoped_garden(&stack, &tenant, "/A/2");
-    seed_scoped_garden(&stack, &tenant, "/B/1");
+    let stack = require_stack!(group::QUERY_NARROWING);
+    let tenant = stack.own_tenant("scoped");
+    // A scope level starts with a letter (NGSI-LD v1.9.1 clause 4.18), so `/A/1` is no scope.
+    seed_scoped_garden(&stack, &tenant, "/A/One");
+    seed_scoped_garden(&stack, &tenant, "/A/Two");
+    seed_scoped_garden(&stack, &tenant, "/B/One");
 
     let policies = format!(
         r#"
@@ -87,6 +92,10 @@ allowed = ["/A/#"]
     let proxied_path = "/ngsi-ld/v1/entities?type=Garden";
     let (proxied_status, proxied) = proxied_get(&proxy, Some(&tenant), Some(&bearer), proxied_path, &headers);
 
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!((direct_status, proxied_status), (StatusCode::BAD_REQUEST, StatusCode::BAD_REQUEST));
+        return;
+    }
     assert_eq!(direct_status, StatusCode::OK);
     assert_eq!(proxied_status, StatusCode::OK);
 
@@ -102,8 +111,8 @@ allowed = ["/A/#"]
 
 #[test]
 fn a_type_restricted_collection_matches_the_direct_typed_query() {
-    let stack = require_stack!();
-    let tenant = unique_tenant("typed");
+    let stack = require_stack!(group::QUERY_NARROWING);
+    let tenant = stack.own_tenant("typed");
     seed_typed_entity(&stack, &tenant, "Vehicle");
     seed_typed_entity(&stack, &tenant, "Building");
 
@@ -146,7 +155,7 @@ allowed = ["Vehicle"]
 
 #[test]
 fn a_broker_that_ignores_scopeq_does_not_leak() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::QUERY_NARROWING);
     let canned = r#"[
         {"id":"urn:ngsi-ld:Garden:1","type":"Garden","scope":"/A/1"},
         {"id":"urn:ngsi-ld:Garden:leak","type":"Garden","scope":"/B/leak"}

@@ -18,4 +18,5 @@ pub mod proxy;
 pub mod proxy_settings;
 pub mod signing_key;
 pub mod stack;
+pub mod support;
 pub mod tenant_creation;

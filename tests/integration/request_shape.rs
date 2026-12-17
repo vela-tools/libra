@@ -5,6 +5,7 @@
 //! a header asking for another method. They are refused before anything reaches the broker, which
 //! an origin standing in for it shows.
 
+use crate::group;
 use libra_test_harness::{identity::token, origin::Origin, proxy::Proxy, proxy_settings::ProxySettings, stack::Endpoints};
 use reqwest::{StatusCode, blocking::Body};
 
@@ -41,7 +42,7 @@ fn create(proxy: &Proxy, body: impl Into<Body>) -> StatusCode {
 
 #[test]
 fn a_body_repeating_the_type_member_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -55,7 +56,7 @@ fn a_body_repeating_the_type_member_is_refused() {
 
 #[test]
 fn a_deeply_nested_body_is_refused_and_the_proxy_keeps_serving() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -71,7 +72,7 @@ fn a_deeply_nested_body_is_refused_and_the_proxy_keeps_serving() {
 
 #[test]
 fn an_unrestricted_body_reaches_the_broker_byte_for_byte() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -86,7 +87,7 @@ fn an_unrestricted_body_reaches_the_broker_byte_for_byte() {
 
 #[test]
 fn a_method_override_header_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -103,7 +104,7 @@ fn a_method_override_header_is_refused() {
 
 #[test]
 fn a_path_segment_a_server_could_cut_short_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -121,7 +122,7 @@ fn a_path_segment_a_server_could_cut_short_is_refused() {
 
 #[test]
 fn two_content_types_are_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let proxy = proxy_to(&stack, &origin);
 
@@ -140,7 +141,7 @@ fn two_content_types_are_refused() {
 
 #[test]
 fn an_anonymous_request_naming_no_tenant_is_refused_when_the_deployment_authenticates() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::REQUEST_SHAPE);
     let origin = Origin::serving("application/json", "{}");
     let anyone = r#"
 [[policy]]

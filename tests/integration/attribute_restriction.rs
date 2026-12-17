@@ -5,8 +5,9 @@
 //! is the half a unit test cannot show, because it needs a broker that answers with the attributes
 //! the policy is supposed to remove.
 
+use crate::group;
 use libra_test_harness::{
-    broker::{create, unique_id},
+    broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -26,7 +27,7 @@ fn seed_vehicle(stack: &Endpoints) -> String {
         stack,
         Some(TENANT),
         &json!({
-            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "@context": SEED_CONTEXT,
             "id": id,
             "type": "Vehicle",
             "speed": { "type": "Property", "value": 42 },
@@ -61,7 +62,7 @@ effect = "allow"
 
 #[test]
 fn an_omitted_attribute_is_absent_from_the_response() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = seed_vehicle(&stack);
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
@@ -81,7 +82,7 @@ fn an_omitted_attribute_is_absent_from_the_response() {
 
 #[test]
 fn a_pick_list_removes_everything_else() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = seed_vehicle(&stack);
     let policies = policy_with("[policy.access.attribute]\naction = \"pick\"\nattributes = [\"speed\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
@@ -106,7 +107,7 @@ fn a_pick_list_removes_everything_else() {
 
 #[test]
 fn a_query_filtering_on_a_forbidden_attribute_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -124,7 +125,7 @@ fn a_query_filtering_on_a_forbidden_attribute_is_refused() {
 
 #[test]
 fn the_operator_free_existence_form_is_refused_too() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -142,7 +143,7 @@ fn the_operator_free_existence_form_is_refused_too() {
 
 #[test]
 fn an_attrs_parameter_naming_a_forbidden_attribute_is_refused() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let policies = policy_with("[policy.access.attribute]\naction = \"pick\"\nattributes = [\"speed\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
@@ -158,7 +159,7 @@ fn an_attrs_parameter_naming_a_forbidden_attribute_is_refused() {
 
 #[test]
 fn an_attribute_the_policy_allows_is_selectable() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     seed_vehicle(&stack);
     let policies = policy_with("[policy.access.attribute]\naction = \"pick\"\nattributes = [\"speed\", \"brand\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
@@ -192,7 +193,7 @@ const FEATURE: &str = r#"{
 
 #[test]
 fn the_geojson_representation_does_not_carry_the_omitted_attribute() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     // A broker stand-in rather than the broker, because the point is the *shape* of the answer:
     // under `application/geo+json` an entity is a Feature, and a filter that walks an entity's
     // members finds `geometry` and `properties`, decides neither is `location`, and returns the
@@ -222,7 +223,7 @@ fn the_geojson_representation_does_not_carry_the_omitted_attribute() {
 
 #[test]
 fn a_query_body_cannot_filter_on_an_attribute_the_policy_hides() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
     let bearer = token("writer");
@@ -254,7 +255,7 @@ fn a_query_body_cannot_filter_on_an_attribute_the_policy_hides() {
 
 #[test]
 fn a_geospatial_query_cannot_filter_on_an_attribute_the_policy_hides() {
-    let stack = require_stack!();
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
     let bearer = token("writer");
