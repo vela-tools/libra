@@ -42,7 +42,11 @@ pub struct EvaluationRequest<'a> {
     /// The entity types the request names, already expanded.
     pub entity_types: RequestedTypes<'a>,
 
-    /// The request's query, canonicalised.
+    /// The query string the request selects its entities by, canonicalised, or `None` when it
+    /// selects by none.
+    ///
+    /// Only a query of the entity collection selects by its query string. A read by id names its
+    /// entity in the path and a batch query names its entities in the body, so neither carries one.
     pub query: Option<&'a CompiledQuerySelector>,
 
     /// The instant the decision is made at.

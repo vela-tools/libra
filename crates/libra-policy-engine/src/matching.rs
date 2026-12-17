@@ -114,6 +114,8 @@ fn matches_entity_types(condition: &CompiledCondition, effect: Effect, request: 
     }
 }
 
+/// A policy naming queries applies only to a request that selects by one of them. A request that
+/// selects by no query string, such as a read by id, carries none, so it is never covered.
 fn matches_queries(condition: &CompiledCondition, request: &EvaluationRequest<'_>) -> bool {
     match (&condition.queries, request.query) {
         (None, _) => true,

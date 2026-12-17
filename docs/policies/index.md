@@ -69,7 +69,7 @@ Every field is an allow list. An **absent** field matches everything. An **empty
 | `operations` | `read` or `write` |
 | `resources` | the resource family the request addresses |
 | `entity-types` | an allow: every type the request names; a deny: any type the request names, or none |
-| `queries` | the exact query, compared through its canonical form |
+| `queries` | the exact query of a read of `/entities` or `/temporal/entities`, compared through its canonical form |
 | `time-interval` | a recurring window during which the request may be made |
 
 `callers` is a single value, not a list. Left out, the policy applies to both kinds of caller. A policy that names no `users`, `principals`, `groups` or `roles` otherwise matches an anonymous caller too, whenever `[multitenancy] policy = "allow-public"` lets one reach the policy set. `callers = "authenticated"` keeps such a policy away from anonymous callers, and `callers = "anonymous"` keeps a public policy away from callers who presented a credential. An anonymous caller has no name, groups or roles, so `callers = "anonymous"` beside `users`, `principals`, `groups` or `roles` can never apply, and is a startup error. So is any value other than `anonymous` or `authenticated`.
@@ -108,6 +108,10 @@ The `type` parameter is read as the NGSI-LD type expression it is. `A|B`, `A;B`,
 A `deny` with `entity-types` applies when the request names any listed type. It also applies when the request names no type at all. A read by id, a batch body or a subscription touches types that the query string does not reveal. A deny that stood aside for them could be bypassed by asking differently.
 
 A request for Linked Entity Retrieval (`join`, `joinLevel`, or a `{...}` term in a projection or in `q`, in the query string or in a `POST /entityOperations/query` body) counts as naming no type, even when it carries `type`. The broker also answers with the entities its Relationships point at, whatever their type. So `?type=Vehicle&join=inline` is refused by a deny on `Building`, and it is not covered by an allow for `Vehicle`. To narrow such requests precisely rather than refuse them, use the [entity type restriction](entity-type-restriction.md).
+
+### Queries as a condition
+
+A `queries` condition compares the query string, so it applies only where the query string selects the answer: a read of `/entities` or `/temporal/entities`. A read by id is answered with the entity its path names, whatever its query string says. A batch query selects by its body. Neither meets a `queries` condition, and neither does a write, a purge or a request on any other family. So `queries = ["?type=Vehicle"]` allows `GET /entities?type=Vehicle`, and not `GET /entities/{id}?type=Vehicle`.
 
 ### Recurring intervals
 

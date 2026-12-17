@@ -7,7 +7,7 @@
 
 use crate::group;
 use libra_test_harness::{
-    broker::hold_tenant,
+    broker::{create, hold_tenant, unique_id},
     identity::{claims, sign, token},
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -308,4 +308,45 @@ fn a_policy_for_authenticated_callers_does_not_match_an_anonymous_one() {
 
     assert_eq!(read_untenanted(&proxy, Some("writer")), StatusCode::OK);
     assert_eq!(read_untenanted(&proxy, None), StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn a_query_selector_does_not_cover_a_read_by_id_that_repeats_its_query() {
+    let stack = require_stack!(group::AUTHORIZATION);
+    // The broker answers a read by id with the entity its path names, whatever `type` says.
+    let building = unique_id("Building");
+    create(
+        &stack,
+        Some("fleet"),
+        &json!({
+            "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+            "id": building,
+            "type": "Building",
+            "name": { "type": "Property", "value": "secret" }
+        }),
+    );
+    let policies = r#"
+[[policy]]
+id = "vehicle-query"
+priority = 100
+
+[policy.condition]
+users = ["writer"]
+operations = ["read"]
+resources = ["entities"]
+queries = ["?type=Vehicle"]
+
+[policy.access]
+effect = "allow"
+"#;
+    let proxy = Proxy::start(&ProxySettings::new(&stack, policies));
+    let by_id = proxy
+        .get(&format!("/ngsi-ld/v1/entities/{building}?type=Vehicle"))
+        .header("NGSILD-Tenant", "fleet")
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(read_as(&proxy, token("writer")), StatusCode::OK, "the query the selector names");
+    assert_eq!(by_id.status(), StatusCode::FORBIDDEN, "{}", by_id.text().unwrap_or_default());
 }

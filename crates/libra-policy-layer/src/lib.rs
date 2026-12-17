@@ -19,7 +19,7 @@ use libra_audit::slot::AuditSlot;
 use libra_jsonld_context_layer::RequestContextExtension;
 use libra_jsonld_term_expansion::{name::ExpandedIri, resolved::ResolvedContext};
 use libra_linked_entity_layer::servable::requested;
-use libra_ngsi_ld_operation::operation::Operation as NgsiOperation;
+use libra_ngsi_ld_operation::{operation::Operation as NgsiOperation, target::EntityTarget};
 use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_query::{canonical::canonicalise, parameter_name::ParameterName};
 use libra_ngsi_ld_query_layer::parsed::parameters;
@@ -120,7 +120,7 @@ fn authorize(store: &PolicyStore, mut request: Request) -> Result<Request, Probl
         return Err(Problem::Internal("the tenant was not resolved before authorization".to_owned()));
     };
     let (classified, resource) = classify(&request)?;
-    let named = NamedSelection::read(&request, &context)?;
+    let named = NamedSelection::read(&request, &classified, &context)?;
 
     let snapshot = store.snapshot();
     let ask = |operation: Operation| {
@@ -209,12 +209,12 @@ struct NamedSelection {
     entity_types: Option<Vec<ExpandedIri>>,
     /// Which entities the answer may hold.
     reach: Reach,
-    /// The query, canonicalised, if there is one.
+    /// The query string, canonicalised, when the request is a query that selects by it.
     query: Option<CompiledQuerySelector>,
 }
 
 impl NamedSelection {
-    fn read(request: &Request, context: &ResolvedContext) -> Result<Self, Problem> {
+    fn read(request: &Request, operation: &NgsiOperation, context: &ResolvedContext) -> Result<Self, Problem> {
         let parameters = parameters(request.extensions()).map_err(|error| Problem::Internal(error.to_string()))?;
 
         // Expanded here, once, from the context the whole request shares. A policy's types were
@@ -235,13 +235,21 @@ impl NamedSelection {
             Err(error) => return Err(Problem::Internal(error.to_string())),
         };
 
-        let query = if parameters.is_empty() {
+        // Canonicalised for every request, so a query string Libra can't read is refused whatever
+        // the operation.
+        let canonical = if parameters.is_empty() {
             None
         } else {
-            Some(CompiledQuerySelector::from_canonical(
-                canonicalise(parameters, context).map_err(|error| Problem::BadRequest(error.to_string()))?,
-            ))
+            Some(canonicalise(parameters, context).map_err(|error| Problem::BadRequest(error.to_string()))?)
         };
+        // A query selector is about what a query selects. Only a read of `/entities` or
+        // `/temporal/entities` selects its answer by the query string: a read by id is answered
+        // with the entity its path names, whatever the query string says, and a batch query
+        // selects by its body. Matched anywhere else, a selector written for `?type=Vehicle` would
+        // admit whatever the path or the body names.
+        let query = canonical
+            .filter(|_| EntityTarget::of(operation) == EntityTarget::CollectionQuery)
+            .map(CompiledQuerySelector::from_canonical);
 
         Ok(Self { entity_types, reach, query })
     }
@@ -828,9 +836,57 @@ mod tests {
     #[tokio::test]
     async fn a_query_naming_something_the_context_cannot_resolve_is_refused() {
         let store = store(FLEET).await;
-        let response = run(&store, request(Method::GET, "/ngsi-ld/v1/entities?type=@id", operator(), Tenant::Untenanted)).await;
 
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        // A read by id selects nothing by its query string, and an unreadable one is refused all
+        // the same.
+        for uri in ["/ngsi-ld/v1/entities?type=@id", "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1?geoproperty=@id"] {
+            let response = run(&store, request(Method::GET, uri, operator(), Tenant::Untenanted)).await;
+
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_query_selector_is_met_only_by_a_query_of_the_entity_collection() {
+        // A broker answers a read by id with the entity its path names, whatever `type` says, and a
+        // batch query with what its body selects. The selector was written about neither.
+        let store = store(
+            r#"
+            [[policy]]
+            id = "vehicle-query"
+            priority = 100
+
+            [policy.condition]
+            queries = ["?type=Vehicle"]
+
+            [policy.access]
+            effect = "allow"
+            "#,
+        )
+        .await;
+
+        for (method, uri, expected) in [
+            (Method::GET, "/ngsi-ld/v1/entities?type=Vehicle", StatusCode::OK),
+            (Method::GET, "/ngsi-ld/v1/temporal/entities?type=Vehicle", StatusCode::OK),
+            (Method::GET, "/ngsi-ld/v1/entities/urn:ngsi-ld:Building:1?type=Vehicle", StatusCode::FORBIDDEN),
+            (
+                Method::GET,
+                "/ngsi-ld/v1/temporal/entities/urn:ngsi-ld:Building:1?type=Vehicle",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                Method::PATCH,
+                "/ngsi-ld/v1/entities/urn:ngsi-ld:Building:1/attrs?type=Vehicle",
+                StatusCode::FORBIDDEN,
+            ),
+            (Method::POST, "/ngsi-ld/v1/entityOperations/query?type=Vehicle", StatusCode::FORBIDDEN),
+            (Method::DELETE, "/ngsi-ld/v1/entities?type=Vehicle", StatusCode::FORBIDDEN),
+            (Method::GET, "/ngsi-ld/v1/types?type=Vehicle", StatusCode::FORBIDDEN),
+        ] {
+            let response = run(&store, request(method.clone(), uri, operator(), Tenant::Untenanted)).await;
+
+            assert_eq!(response.status(), expected, "{method} {uri}");
+        }
     }
 
     /// An inner service that answers with the registration disclosure it was handed, if any.
