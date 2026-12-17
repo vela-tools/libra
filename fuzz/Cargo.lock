@@ -1833,6 +1833,7 @@ dependencies = [
 name = "libra-jsonld-context"
 version = "1.0.0-beta.2"
 dependencies = [
+ "futures",
  "iri-rs",
  "jsonld",
  "jstrict",

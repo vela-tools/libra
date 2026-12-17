@@ -15,6 +15,7 @@
 //! Everything the loader refuses fails the request closed.
 
 use crate::{
+    core_context,
     error::{ContextError, FetchRefusal},
     scoped::refuse_scoped_document,
 };
@@ -55,6 +56,8 @@ pub struct AllowListLoader {
     client: Client,
     cache: Cache<Url, CachedContext>,
     preloaded: Vec<(Url, Value)>,
+    /// The addresses that name the core context, each loaded as an empty context.
+    core_releases: Vec<Url>,
 }
 
 impl AllowListLoader {
@@ -80,11 +83,17 @@ impl AllowListLoader {
             .time_to_live(Duration::from_secs(config.cache_ttl_seconds))
             .build();
 
+        let core_releases = core_context::releases(config.core_context.as_ref()).map_err(|error| ContextError::Malformed {
+            url: Box::new(core_context::url()),
+            reason: format!("a core context release has no address: {error}"),
+        })?;
+
         Ok(Self {
             config,
             client,
             cache,
             preloaded: Vec::new(),
+            core_releases,
         })
     }
 
@@ -269,6 +278,13 @@ impl Loader for AllowListLoader {
                     reason,
                 },
             ));
+        }
+
+        // A context that names the core context, any release of it, adds nothing: the core context
+        // is applied after every caller's context anyway (NGSI-LD clause 4.4), as the embedded
+        // release. Naming it, or importing a context that names it, changes no term's meaning.
+        if self.core_releases.contains(&address) {
+            return Ok(RemoteDocument::new(Some(IriBuf::from(url)), ld_json(), core_context::named_release()));
         }
 
         let document = match self.preloaded_document(&address) {

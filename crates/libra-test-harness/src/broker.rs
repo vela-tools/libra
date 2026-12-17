@@ -16,11 +16,11 @@ use std::{
 /// The `@context` an entity seeded straight into the broker names: the NGSI-LD core context, at the
 /// address NGSI-LD v1.9.1 gives it (clause 4.4), so that every broker reads a seed the same way.
 ///
-/// The unversioned address, `…/ngsi-ld-core-context.jsonld`, serves the core context of NGSI-LD 1.3,
-/// which has no `scope` and maps `name` into the core vocabulary. Scorpio, Orion-LD and Andromeda
-/// read it as their own core context. Stellio applies the 1.3 document it serves, so a seed naming
-/// it gets a different `name` there, and a `scope` Stellio refuses. A request sent through the
-/// proxy keeps the unversioned address, which is the core context Libra itself holds.
+/// The unversioned address, `…/ngsi-ld-core-context.jsonld`, serves release 1.0 of the core context,
+/// which has no `scope` and maps `name` into the core vocabulary. Scorpio and Andromeda read it as
+/// their own core context. Orion-LD applies its `name`, and Stellio applies all of it, so a seed
+/// naming it gets a different `name` on each, and a `scope` Stellio refuses. Libra reads it as the
+/// core context of v1.9.1, so a request sent through the proxy may keep it.
 pub const SEED_CONTEXT: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld";
 
 /// Distinguishes two identifiers minted in the same clock tick, which the suite does whenever two

@@ -110,7 +110,7 @@ Every policy-relevant name is an IRI, and this section decides how a term become
 | `max-context-bytes` | `1048576` | Largest context document accepted |
 | `cache-max-bytes` | `67108864` | How much memory the fetched-context cache may hold, in bytes |
 | `cache-ttl-seconds` | `3600` | How long a resolved context is reused |
-| `core-context` | unset | Replacement for the embedded ETSI core context, for a deployment pinning a specific revision |
+| `core-context` | unset | One more address for the embedded core context, such as a mirror a deployment's clients name |
 
 A request without a context of its own is read under the core context alone, as NGSI-LD clause 6.3.5 prescribes. There is no deployment default, because the broker could not be told of one. Some contexts are refused, because Libra and the broker could read them differently. The rules are these. A request may carry one context link, which must declare `type="application/ld+json"` and carry no `anchor`. A context, inline or fetched, may not give a term a context of its own (`@context` or `@propagate` inside a term definition) or use `@import`. A body may not carry an `@context` below its top level, or below the entities of a batch. A caller's context may not give a core term such as `location` another IRI. This does not cover the core namespace written over `http`, as the Smart Data Models context writes `location`: that is read as the same IRI. Every request body is read once. One that nests arrays and objects more than 64 levels deep, or names a member twice in one object, is refused.
 
@@ -142,7 +142,7 @@ What an operator has to do with this section comes down to one list: every conte
 
 **Know what the cache does.** A resolved context is reused for `cache-ttl-seconds` (3600), so a corrected context document shows its old content until the entry expires or Libra restarts. The broker keeps a cache of its own, so a change has to reach both before it is consistent. `cache-max-bytes` (64 MiB) bounds the fetched documents kept, least recently used first. A failed fetch is never cached and is retried by the next request. A timeout past `fetch-timeout-seconds` answers that request with 504, and any other fetch failure with 502. Concurrent requests for one uncached context share one fetch.
 
-**Pin the core context only on purpose.** `core-context` replaces the ETSI core context Libra embeds. Set it only to match a broker that runs a different revision of the core context, because a core term that means one thing to Libra and another to the broker is a policy matching an IRI the broker never stores.
+**The core context is NGSI-LD v1.9.1's.** Libra embeds the core context of the version it implements and applies it after every context a request or a policy names. A request that names the core context itself, by its own address or by that of an earlier release, is read under the embedded one. That covers the unversioned `https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld`, which serves release 1.0. Scorpio and Andromeda read such a request the same way. A term only an earlier release defined, such as `name`, then expands under the default vocabulary, where those brokers store it. `core-context` gives the embedded core context one more address, such as a mirror your clients name instead of the ETSI address. It changes no term's meaning.
 
 ## `[multitenancy]`
 
