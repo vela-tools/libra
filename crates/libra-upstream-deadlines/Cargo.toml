@@ -12,14 +12,14 @@ publish.workspace = true
 libra-problem-details.workspace = true
 axum = "0.8.9"
 http-body = "1.1.0"
-tokio = { version = "1.54.1", features = ["sync", "time"] }
+tokio = { version = "1.54.2", features = ["sync", "time"] }
 tower = { version = "0.5.3", features = ["timeout", "util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt", "test-util"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
 
 [lints]
 workspace = true

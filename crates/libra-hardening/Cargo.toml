@@ -15,14 +15,14 @@ axum = "0.8.9"
 http = "1.6.0"
 http-body-util = "0.1.5"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["sync"] }
+tokio = { version = "1.54.2", features = ["sync"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-helmet = "0.3.0"
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

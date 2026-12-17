@@ -10,17 +10,17 @@ publish.workspace = true
 
 [dependencies]
 axum = "0.8.9"
-hyper = "1.13.0"
+hyper = "1.13.1"
 iri-rs = { version = "4.1.1", features = ["static"] }
 problem_details = { version = "0.11.0", features = ["axum"] }
 thiserror = "2.0.21"
 tower = { version = "0.5.3", features = ["timeout", "util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

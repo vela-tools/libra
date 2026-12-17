@@ -17,11 +17,11 @@ libra-tenant.workspace = true
 axum = "0.8.9"
 http = "1.6.0"
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

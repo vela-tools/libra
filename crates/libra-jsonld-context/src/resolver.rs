@@ -21,13 +21,14 @@ use crate::{
 use iri_rs::{Iri, IriBuf, IriRefBuf, iri};
 use jsonld::{
     Context,
+    ContextLoadError,
     context_processing::{Error as ProcessingFailure, Options as ProcessingOptions, Process},
     syntax::{TryFromJson, context::Context as SyntaxContext},
 };
 use jstrict::{Parse, Value};
 use libra_config::jsonld::JsonLd;
 use libra_jsonld_term_expansion::resolved::ResolvedContext;
-use std::fs;
+use std::{error::Error, fs, iter::successors};
 use url::Url;
 
 /// The link relation that marks a context link (JSON-LD 1.1 section 6.1, NGSI-LD clause 6.3.5).
@@ -266,16 +267,21 @@ fn context_links(headers: &[&str]) -> Result<Vec<IriRefBuf>, ContextError> {
 /// identity (not on the allow list, timed out, too large) instead of being flattened into
 /// "processing failed". The operator needs to know which of those happened.
 ///
-/// Every variant is named. The processor is pinned to an exact version, so a release that adds a
-/// way to fail stops this from compiling and gets read, rather than being filed under "malformed"
-/// by a catch-all nobody reconsidered.
+/// Every variant the processor had when this was last read is named, so each one was classified
+/// on purpose. The processor marks its error `#[non_exhaustive]`, so a release that adds a way to
+/// fail no longer stops this from compiling: it lands in the last arm and fails the request as a
+/// malformed context. Read the processor's changes on every upgrade and name what it adds.
 fn context_error_from(error: ProcessingFailure<ContextError>) -> ContextError {
     match error {
-        ProcessingFailure::ContextLoadingFailed(failure) => failure.source,
+        ProcessingFailure::ContextLoadingFailed(ContextLoadError::LoadingDocumentFailed(failure)) => failure.source,
         // An error met while defining a term arrives wrapped with the term's name. Classify it by
         // the error itself, so a context that failed to load is still reported as one.
         ProcessingFailure::TermDefinition { error: cause, .. } => context_error_from(*cause),
-        ProcessingFailure::InvalidContextNullification
+        // A context loading failure that is not a failure to load: the document was read, but holds
+        // no usable `@context`.
+        ProcessingFailure::ContextLoadingFailed(_)
+        | ProcessingFailure::InvalidScopedContext(_)
+        | ProcessingFailure::InvalidContextNullification
         | ProcessingFailure::LoadingDocumentFailed
         | ProcessingFailure::ProcessingModeConflict
         | ProcessingFailure::InvalidContextEntry
@@ -292,13 +298,23 @@ fn context_error_from(error: ProcessingFailure<ContextError>) -> ContextError {
         | ProcessingFailure::InvalidIriMapping
         | ProcessingFailure::InvalidKeywordAlias
         | ProcessingFailure::InvalidContainerMapping
-        | ProcessingFailure::InvalidScopedContext
         | ProcessingFailure::ProtectedTermRedefinition
-        | ProcessingFailure::ContextExtractionFailed { .. }
         | ProcessingFailure::RecursiveContextInclusion
         | ProcessingFailure::ContextOverflow
-        | ProcessingFailure::ForbiddenVocab => ContextError::MalformedBodyContext { reason: error.to_string() },
+        | ProcessingFailure::ForbiddenVocab
+        | _ => ContextError::MalformedBodyContext { reason: with_causes(&error) },
     }
+}
+
+/// `error` and every cause under it, outermost first.
+///
+/// The processor reports why a context failed in the error's source chain rather than in its own
+/// message: a context document that holds no usable `@context` says only which document it was.
+fn with_causes(error: &(dyn Error + 'static)) -> String {
+    successors(Some(error), |&cause| cause.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// The `@context` value of the embedded core context document.
@@ -613,6 +629,30 @@ mod tests {
         // generic processing failure: the operator needs to see that it was the allow list.
         assert!(matches!(error, ContextError::NotAllowed { .. }), "got {error:?}");
         assert!(error.to_string().contains("not-allowed.test"));
+    }
+
+    #[tokio::test]
+    async fn a_context_document_without_a_context_fails_the_request_and_says_why() {
+        // The processor names only the document in its own message and keeps the reason as its
+        // cause, so the reason has to come from the cause.
+        let mut resolver = resolver(&JsonLd::default());
+        resolver
+            .preload(url("https://example.test/empty.jsonld"), r#"{"Vehicle": "https://example.test/Vehicle"}"#)
+            .unwrap();
+        let link = context_link("https://example.test/empty.jsonld");
+        let request = RequestContext {
+            content_type: JSON,
+            body_context: None,
+            link_headers: &[&link],
+        };
+
+        let error = resolver.resolve(&request).await.expect_err("must fail closed");
+
+        let ContextError::MalformedBodyContext { reason } = &error else {
+            panic!("got {error:?}");
+        };
+        assert!(reason.contains("example.test/empty.jsonld"), "{reason}");
+        assert!(reason.contains("missing `@context` entry"), "{reason}");
     }
 
     #[tokio::test]

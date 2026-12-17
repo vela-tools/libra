@@ -12,8 +12,8 @@ publish.workspace = true
 libra-identity-api-key.workspace = true
 libra-policy-model.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
-getrandom = "0.4.3"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+getrandom = "0.4.4"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "sqlite"] }
 thiserror = "2.0.21"
 ulid = { version = "3.0.0", default-features = false }
@@ -21,7 +21,7 @@ ulid = { version = "3.0.0", default-features = false }
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.2", features = ["macros", "rt"] }
 
 [lints]
 workspace = true
