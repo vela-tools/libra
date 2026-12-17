@@ -11,7 +11,7 @@
 
 use crate::{
     channel::{ContextChannel, channel_for},
-    core_context,
+    core_context::{self, CoreContextLoader},
     core_redefinition::refuse_core_redefinition,
     error::ContextError,
     link_header::{self, ParamName},
@@ -25,7 +25,7 @@ use jsonld::{
     context_processing::{Error as ProcessingFailure, Options as ProcessingOptions, Process},
     syntax::{TryFromJson, context::Context as SyntaxContext},
 };
-use jstrict::{Parse, Value};
+use jstrict::Value;
 use libra_config::jsonld::JsonLd;
 use libra_jsonld_term_expansion::resolved::ResolvedContext;
 use std::{error::Error, fs, iter::successors};
@@ -53,6 +53,9 @@ pub struct RequestContext<'a> {
 /// Resolves request contexts, fetching only what the configuration allows.
 pub struct ContextResolver {
     loader: AllowListLoader,
+    /// What the core context is processed with: the one document it names, and nothing a caller can
+    /// reach.
+    core_loader: CoreContextLoader,
     /// The core context, parsed once and processed last in every resolution.
     core: SyntaxContext,
     /// The core context on its own, to tell a caller's term apart from a redefinition of a core one,
@@ -71,13 +74,11 @@ impl ContextResolver {
     /// Returns [`ContextError`] if the HTTP client cannot be built, if the embedded core context
     /// is not usable, or if a context named in `preloaded-contexts` cannot be read or processed.
     pub fn new(config: &JsonLd) -> Result<Self, ContextError> {
-        // Cloned because the loader keeps its settings for its lifetime and the configuration is borrowed.
+        // Cloned because the loader keeps its settings for its lifetime and the configuration is
+        // borrowed. The loader reads every address naming the core context, any release of it, as a
+        // context that adds nothing, so naming it needs no network and the core context is the
+        // embedded one, applied last, whatever a request names.
         let mut loader = AllowListLoader::new(config.clone())?;
-
-        // Preloaded, so the core context is available even with fetching switched off, and so a
-        // user context that references it by URL resolves without a network call.
-        let core_url = config.core_context.clone().unwrap_or_else(core_context::url); // the loader owns what it preloads, the configuration is borrowed
-        loader.preload(core_url, core_context::DOCUMENT)?;
 
         // Read before the first request rather than on it: a preloaded context exists because the
         // deployment cannot fetch one, so an unreadable file has no fallback.
@@ -91,15 +92,21 @@ impl ContextResolver {
             loader.preload(url.clone(), &document)?;
         }
 
-        let core_value = core_context_value()?;
         let malformed = |reason: String| ContextError::Malformed {
             url: Box::new(core_context::url()),
             reason,
         };
+        let core_value = core_context::value().map_err(|error| malformed(error.to_string()))?;
         let core = SyntaxContext::try_from_json(&core_value).map_err(|error| malformed(error.to_string()))?;
-        let core_terms = ResolvedContext::from_value(&core_value).map_err(|error| malformed(error.to_string()))?;
+        let core_terms = core_context::process().map_err(|error| malformed(error.to_string()))?;
+        let core_loader = CoreContextLoader::new()?;
 
-        Ok(Self { loader, core, core_terms })
+        Ok(Self {
+            loader,
+            core_loader,
+            core,
+            core_terms,
+        })
     }
 
     /// Resolves the context for one request.
@@ -200,7 +207,7 @@ impl ContextResolver {
 
         let processed = self
             .core
-            .process_with(&mut (), active, &self.loader, None::<IriBuf>, ProcessingOptions::default())
+            .process_with(&mut (), active, &self.core_loader, None::<IriBuf>, ProcessingOptions::default())
             .await
             .map_err(context_error_from)?;
 
@@ -317,29 +324,10 @@ fn with_causes(error: &(dyn Error + 'static)) -> String {
         .join(": ")
 }
 
-/// The `@context` value of the embedded core context document.
-fn core_context_value() -> Result<Value, ContextError> {
-    let (json, _) = Value::parse_str(core_context::DOCUMENT).map_err(|error| ContextError::Malformed {
-        url: Box::new(core_context::url()),
-        reason: error.to_string(),
-    })?;
-
-    let Value::Object(object) = &json else {
-        return Err(ContextError::Malformed {
-            url: Box::new(core_context::url()),
-            reason: "not a JSON object".to_owned(),
-        });
-    };
-
-    object.get_unique("@context").ok().flatten().cloned().ok_or_else(|| ContextError::Malformed {
-        url: Box::new(core_context::url()),
-        reason: "no unique @context entry".to_owned(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jstrict::Parse;
     use libra_jsonld_term_expansion::name::{ExpandedIri, Term};
     use pretty_assertions::assert_eq;
     use std::{collections::BTreeMap, path::PathBuf};
@@ -400,6 +388,82 @@ mod tests {
         ] {
             assert_eq!(resolver.core().expand(&Term::new(name)), unannounced.expand(&Term::new(name)), "{name}");
         }
+    }
+
+    /// Reads one name under the context a request names by `Link`, with fetching switched off, so a
+    /// name that needed the network would fail instead.
+    async fn read_under_link(address: &str, name: &str) -> Result<Option<ExpandedIri>, ContextError> {
+        let offline = JsonLd {
+            allow_remote: false,
+            ..JsonLd::default()
+        };
+        let link = context_link(address);
+        let request = RequestContext {
+            content_type: JSON,
+            body_context: None,
+            link_headers: &[link.as_str()],
+        };
+
+        Ok(resolver(&offline).resolve(&request).await?.expand(&Term::new(name)))
+    }
+
+    #[tokio::test]
+    async fn naming_any_core_release_reads_every_name_as_a_request_with_no_context_does() {
+        let unannounced = resolver(&JsonLd::default()).resolve(&RequestContext::default()).await.unwrap();
+
+        for release in core_context::EARLIER_RELEASES.into_iter().chain([core_context::url().as_str()]) {
+            for name in ["description", "title", "name", "scope", "location", "Widget"] {
+                assert_eq!(
+                    read_under_link(release, name).await.unwrap(),
+                    unannounced.expand(&Term::new(name)),
+                    "{name} under {release}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_core_context_is_read_as_release_1_9_whatever_release_a_request_names() {
+        let unversioned = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld";
+
+        assert_eq!(
+            read_under_link(unversioned, "description").await.unwrap(),
+            Some(ExpandedIri::new("http://purl.org/dc/terms/description"))
+        );
+        assert_eq!(
+            read_under_link(unversioned, "name").await.unwrap(),
+            Some(ExpandedIri::new("https://uri.etsi.org/ngsi-ld/default-context/name"))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_data_integrity_context_is_not_a_context_a_request_can_name() {
+        // It ships only for the core context to scope `ngsildproof` to. Named by a caller, it is a
+        // context like any other, and it is not on the allow list.
+        assert!(read_under_link("https://w3id.org/security/data-integrity/v2", "proof").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_context_restating_core_terms_as_release_1_0_did_is_read_with_the_core_meaning() {
+        let context = body_context(
+            r#"{"description": "https://uri.etsi.org/ngsi-ld/description", "Building": "https://smartdatamodels.org/dataModel.Building/Building"}"#,
+        );
+        let request = RequestContext {
+            content_type: LD_JSON,
+            body_context: Some(&context),
+            link_headers: &[],
+        };
+
+        let resolved = resolver(&JsonLd::default()).resolve(&request).await.unwrap();
+
+        assert_eq!(
+            resolved.expand(&Term::new("description")),
+            Some(ExpandedIri::new("http://purl.org/dc/terms/description"))
+        );
+        assert_eq!(
+            resolved.expand(&Term::new("Building")),
+            Some(ExpandedIri::new("https://smartdatamodels.org/dataModel.Building/Building"))
+        );
     }
 
     #[tokio::test]
@@ -489,7 +553,7 @@ mod tests {
 
         assert_eq!(
             resolved.expand(&Term::new("coordinates")).unwrap().as_str(),
-            "https://uri.etsi.org/ngsi-ld/coordinates"
+            "https://purl.org/geojson/vocab#coordinates"
         );
     }
 

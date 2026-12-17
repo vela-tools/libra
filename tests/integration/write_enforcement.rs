@@ -202,9 +202,9 @@ fn a_put_replacing_an_entity_is_scope_checked() {
         return;
     }
     if stack.kind == BrokerKind::Stellio {
-        // The body names the core context by its unversioned address, the one Libra holds. Libra
-        // forwards the replacement, and Stellio refuses the `scope` in it.
-        stack.deviates("applies the 1.3 core context the unversioned core address serves, so `scope` under it is an attribute, refused (400)");
+        // The body names the core context by its unversioned address, which Libra reads as release
+        // 1.9. Libra forwards the replacement, and Stellio refuses the `scope` in it.
+        stack.deviates("applies release 1.0 of the core context, which the unversioned address serves, so `scope` under it is an attribute, refused (400)");
         assert_eq!(allowed.status(), StatusCode::BAD_REQUEST);
         return;
     }

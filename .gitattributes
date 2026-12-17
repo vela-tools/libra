@@ -1,3 +1,7 @@
 * text=auto eol=lf
 
 *.png binary
+
+# The contexts Libra embeds are kept byte for byte as their publishers serve them, line endings
+# included, so their recorded digests stay true.
+crates/libra-jsonld-context/contexts/*.jsonld -text
