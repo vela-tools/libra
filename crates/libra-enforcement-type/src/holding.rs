@@ -151,11 +151,13 @@ mod tests {
     const VAULT: &str = "https://uri.fiware.org/ns/data-models#Vault";
     const ALARM: &str = "https://uri.fiware.org/ns/data-models#alarmCode";
 
-    /// A stand-in for the core context an answer is compacted under.
+    /// A stand-in for the core context an answer is compacted under, with its keyword aliases.
     fn core() -> ResolvedContext {
         ResolvedContext::from_json(
             r#"{
                 "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "id": "@id",
+                "type": "@type",
                 "ngsi-ld": "https://uri.etsi.org/ngsi-ld/"
             }"#,
         )

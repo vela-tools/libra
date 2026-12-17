@@ -2,3 +2,4 @@
 
 pub mod name;
 pub mod resolved;
+pub mod type_member;

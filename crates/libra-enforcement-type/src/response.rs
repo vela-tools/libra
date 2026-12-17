@@ -205,7 +205,7 @@ pub(crate) fn judge_entity(mut entity: Entity<'_>, restriction: &CompiledTypeRes
         return Visibility::Withhold;
     };
 
-    let Ok(types) = types_of(members, &Location::LinkedEntity) else {
+    let Ok(types) = types_of(members, context, &Location::LinkedEntity) else {
         return Visibility::Withhold;
     };
 
@@ -223,10 +223,13 @@ mod tests {
     use libra_policy_model::{entity_type::TypeRestriction, member_on_write::MemberOnWrite, policy::PolicyId};
     use pretty_assertions::assert_eq;
 
+    /// The core context's keyword aliases, which every request's context carries, and two types.
     fn context() -> ResolvedContext {
         ResolvedContext::from_json(
             r#"{
                 "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "id": "@id",
+                "type": "@type",
                 "Vehicle": "https://uri.fiware.org/ns/data-models#Vehicle",
                 "Building": "https://uri.fiware.org/ns/data-models#Building"
             }"#,

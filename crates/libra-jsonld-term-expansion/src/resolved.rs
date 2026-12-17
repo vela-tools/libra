@@ -26,11 +26,14 @@ use jsonld::{
         Process,
         algorithm::{Action, MalformedIri, expand_iri_simple},
     },
-    syntax::{ExpandableRef, Nullable, TryFromJson, context::Context as SyntaxContext},
+    syntax::{ExpandableRef, Keyword, Nullable, TryFromJson, context::Context as SyntaxContext},
 };
 use jstrict::{Parse, Value};
 use rdfx::BlankIdBuf;
-use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::{
+    fmt::{Debug, Formatter, Result as FmtResult},
+    sync::Arc,
+};
 
 /// A context could not be processed.
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +132,31 @@ impl ResolvedContext {
             return None;
         }
 
+        match self.resolve(term)?.as_ref() {
+            JsonLdTerm::Id(Id::Valid(id)) => Some(ExpandedIri::new(id.to_string())),
+            // A keyword, an invalid IRI, or null: none of these is a name a policy can be written
+            // about, so none of them may be compared.
+            JsonLdTerm::Id(Id::Invalid(_)) | JsonLdTerm::Keyword(_) | JsonLdTerm::Null => None,
+        }
+    }
+
+    /// Whether a member named `term` asserts the types of the object it is a member of.
+    ///
+    /// It does when the term is the `@type` keyword or a term this context aliases to it. The core
+    /// context aliases `type`, NGSI-LD v1.9.1 clause 4.4 lets a request use `@type` itself in its
+    /// place, and JSON-LD 1.1 lets a caller's context alias the keyword under any name it likes.
+    /// A broker reads every one of them as the type, so a reader of types that knows only `type`
+    /// misses the rest.
+    #[must_use]
+    pub(crate) fn asserts_type(&self, term: &Term) -> bool {
+        self.resolve(term)
+            .is_some_and(|resolved| matches!(resolved.as_ref(), JsonLdTerm::Keyword(Keyword::Type)))
+    }
+
+    /// What a term in key position resolves to under this context, keyword or IRI.
+    ///
+    /// Shared rather than owned, because the fork memoizes term resolution.
+    fn resolve(&self, term: &Term) -> Option<Arc<JsonLdTerm<IriBuf, BlankIdBuf>>> {
         let mut vocabulary = ();
         let loader = NoLoader;
         let mut warnings = ();
@@ -140,23 +168,15 @@ impl ResolvedContext {
 
         // `document_relative` is false and `vocab` is Keep: these are the defaults the
         // specification prescribes for expanding a value in key position, which is what an entity
-        // type, an attribute name and a query term all are.
-        let expanded = expand_iri_simple::<MalformedIri, (), NoLoader, ()>(
+        // type, an attribute name, a query term and a member name all are.
+        expand_iri_simple::<MalformedIri, (), NoLoader, ()>(
             &mut environment,
             &self.context,
             Nullable::Some(ExpandableRef::from(term.as_str())),
             false,
             Some(Action::Keep),
         )
-        .ok()??;
-
-        // The fork memoizes term resolution, so the result is shared rather than owned.
-        match expanded.as_ref() {
-            JsonLdTerm::Id(Id::Valid(id)) => Some(ExpandedIri::new(id.to_string())),
-            // A keyword, an invalid IRI, or null: none of these is a name a policy can be written
-            // about, so none of them may be compared.
-            JsonLdTerm::Id(Id::Invalid(_)) | JsonLdTerm::Keyword(_) | JsonLdTerm::Null => None,
-        }
+        .ok()?
     }
 
     /// Whether a term would expand to different IRIs under JSON-LD 1.0 and 1.1.
@@ -393,6 +413,42 @@ mod tests {
         // policy be written against a keyword and match something it should not.
         assert!(context().expand(&Term::new("@type")).is_none());
         assert!(context().expand(&Term::new("@id")).is_none());
+    }
+
+    #[test]
+    fn the_type_keyword_and_every_alias_of_it_assert_a_type() {
+        let context = ResolvedContext::from_json(r#"{"@vocab": "https://example.test/", "id": "@id", "type": "@type", "kind": "@type"}"#).unwrap();
+
+        assert!(context.asserts_type(&Term::new("@type")));
+        assert!(context.asserts_type(&Term::new("type")), "the core context's alias");
+        assert!(context.asserts_type(&Term::new("kind")), "a caller's alias");
+    }
+
+    #[test]
+    fn no_other_name_asserts_a_type() {
+        // `valueType` is the datatype of a Property's value (NGSI-LD v1.9.1 clause 4.5.2), which
+        // the core context maps to an IRI with `@type: @vocab` coercion: it names no entity type.
+        let context = ResolvedContext::from_json(
+            r#"{
+                "@vocab": "https://example.test/",
+                "id": "@id",
+                "type": "@type",
+                "valueType": { "@id": "https://uri.etsi.org/ngsi-ld/hasValueType", "@type": "@vocab" }
+            }"#,
+        )
+        .unwrap();
+
+        for name in ["id", "@id", "valueType", "Type", "@Type", "speed", "https://example.test/type"] {
+            assert!(!context.asserts_type(&Term::new(name)), "{name} must not assert a type");
+        }
+    }
+
+    #[test]
+    fn the_keyword_asserts_a_type_under_a_context_that_aliases_nothing() {
+        let bare = ResolvedContext::from_json(r#"{"@vocab": "https://example.test/"}"#).unwrap();
+
+        assert!(bare.asserts_type(&Term::new("@type")));
+        assert!(!bare.asserts_type(&Term::new("type")), "without the core alias `type` is an ordinary term");
     }
 
     #[test]

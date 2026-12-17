@@ -32,6 +32,8 @@ An entity can have more than one type, and the index lists its attributes under 
 
 A create whose payload names a forbidden type is refused before the broker is reached. A batch create, upsert or update is judged entity by entity. An update, merge or delete by identifier is judged by the entity as it exists, through the same pre-flight as a read.
 
+A type is read wherever JSON-LD reads one. `type` is the core context's name for the JSON-LD `@type` keyword. NGSI-LD clause 4.4 lets a request write `@type` itself, and a caller's context may alias the keyword under a name of its own, such as `"kind": "@type"`. The broker applies each of them as the entity's type, so Libra judges each the same way as `type`: in a create, in a batch, in a merge patch or an append, in the selectors of a batch query or a subscription, and in the `EntityInfo` of a registration. An object that names its type in two members, such as `type` beside `@type`, is refused with `400`. A JSON-LD 1.1 broker would merge the two, and a JSON-LD 1.0 broker would refuse them, so Libra cannot know which types would be applied.
+
 `type-on-write` decides what a payload that names no `type` means. `required`, the default, refuses it. A write whose type nobody can name is a write the restriction cannot judge. `optional` forwards it and judges the payload by what it does carry. A replace (`PUT`) is judged by the entity as it exists, so it never needs `optional`.
 
 ## Purges
@@ -60,6 +62,7 @@ allowed = ["Vehicle"]
 | `GET /entities?type=Vehicle;Building` | `403`: the conjunction names a forbidden type |
 | `GET /entities/urn:example:Building:1` | `404`, same body as a nonexistent identifier, whether or not the broker holds it |
 | `POST /entities` with `"type": "Building"` | `403` before the broker is reached |
+| `PATCH /entities/urn:example:Vehicle:1` with `"@type": "Building"` | `403` before the broker is reached |
 | `DELETE /entities?type=Vehicle` | `403`: a purge is refused under a type restriction |
 | `GET /types/Building` | `403` |
 | `GET /attributes`, where a `Building` has `floors` and a `Vehicle` has `speed` | lists `speed` and not `floors` |

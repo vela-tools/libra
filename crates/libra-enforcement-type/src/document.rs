@@ -5,6 +5,11 @@
 //! A `Query`, the body of `POST /entityOperations/query`, carries an `entities` array of
 //! selectors, each with a `type` of its own; the type filter that decides what that endpoint
 //! returns is read from the body as well as from the URL.
+//!
+//! In both shapes `type` is only the core context's name for the JSON-LD `@type` keyword. A request
+//! may write `@type` itself (NGSI-LD v1.9.1 clause 4.4) or alias the keyword in its own context, and
+//! the broker applies each of them as the type, so a type is read from whichever member the
+//! document's context makes the keyword (see [`libra_jsonld_term_expansion::type_member`]).
 
 use crate::{error::TypeError, names};
 use jstrict::{
@@ -15,13 +20,18 @@ use jstrict::{
 use libra_enforcement_member::location::Location;
 use libra_entity_preflight::{batch_write::StoredEntity, error::PreflightError};
 use libra_json_body::narrowing::Narrowing;
-use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
+use libra_jsonld_term_expansion::{
+    name::Term,
+    resolved::ResolvedContext,
+    type_member::{RepeatedTypeMember, type_member, type_member_mut},
+};
 use libra_ngsi_ld_operation::resource::ResourceId;
 use libra_ngsi_ld_query::type_selection::TypeSelection;
 use libra_policy_model::{entity_type::CompiledTypeRestriction, member_on_write::MemberOnWrite};
 use std::mem;
 
-/// The member an entity declares its types in.
+/// The name a type written into a selector that asserted none is given: the core context's alias
+/// of `@type`, which the core context, composed last, keeps for every request.
 const TYPE_MEMBER: &str = "type";
 
 /// The member a `Query` body carries its entity selectors in.
@@ -30,20 +40,22 @@ const ENTITIES_MEMBER: &str = "entities";
 /// What the body of a batch query or a subscription is expected to be, phrased for the caller.
 const QUERY_OBJECT: &str = "a Query object";
 
-/// The types an entity document declares.
+/// The types an entity document declares, read under the context the document is written in.
 ///
 /// NGSI-LD entities may carry one type or several, so both a bare string and an array of strings
 /// are read. Anything else is refused rather than skipped: a type Libra cannot read is one it
-/// cannot compare. So is a `type` member named twice, of which the broker may read either.
+/// cannot compare. So is an entity asserting its types in two members, `type` named twice or
+/// `type` beside `@type`, of which the broker may apply either or both.
 ///
 /// # Errors
 ///
-/// Returns [`TypeError::UnreadableType`] for a shape that is neither, or for a repeated `type`.
-pub fn types_of(entity: &Object, at: &Location) -> Result<Vec<Term>, TypeError> {
+/// Returns [`TypeError::UnreadableType`] for a shape that is neither, or for types asserted in more
+/// than one member.
+pub fn types_of(entity: &Object, context: &ResolvedContext, at: &Location) -> Result<Vec<Term>, TypeError> {
     // Cloned because the error owns the place and the caller keeps its own.
     let unreadable = || TypeError::UnreadableType { at: at.clone() };
 
-    let Some(member) = entity.get_unique(TYPE_MEMBER).map_err(|_| unreadable())? else {
+    let Some(member) = type_member(entity, context).map_err(|_| unreadable())? else {
         return Ok(Vec::new());
     };
 
@@ -84,7 +96,7 @@ pub fn check_entity(
         return Err(TypeError::MalformedBody { expected: "an entity" });
     };
 
-    let names = types_of(members, at)?;
+    let names = types_of(members, context, at)?;
 
     if names.is_empty() {
         if on_write == MemberOnWrite::Required {
@@ -140,7 +152,7 @@ pub fn check_stored(
         return Err(TypeError::MalformedBody { expected: "an entity" });
     };
 
-    let names = types_of(members, &at)?;
+    let names = types_of(members, compacted_under, &at)?;
 
     if names.is_empty() {
         return Err(TypeError::MissingType { at });
@@ -201,8 +213,9 @@ pub fn check_write_body(document: &Value, restriction: &CompiledTypeRestriction,
 /// # Errors
 ///
 /// Returns [`TypeError::MalformedBody`] if the body is not a `Query` object or names `entities`
-/// twice, [`TypeError::UnreadableType`] if a selector's `type` is not a string or is named twice, and
-/// the [`TypeError::TypeDenied`] of the first dropped selector when every selector is dropped.
+/// twice, [`TypeError::UnreadableType`] if a selector's type is not a string or is asserted in more
+/// than one member, and the [`TypeError::TypeDenied`] of the first dropped selector when every
+/// selector is dropped.
 pub fn narrow_query_document(document: &mut Value, restriction: &CompiledTypeRestriction, context: &ResolvedContext) -> Result<Narrowing, TypeError> {
     let Value::Object(members) = document else {
         return Err(TypeError::MalformedBody { expected: QUERY_OBJECT });
@@ -212,15 +225,15 @@ pub fn narrow_query_document(document: &mut Value, restriction: &CompiledTypeRes
 
     match members.get_unique_mut(ENTITIES_MEMBER).map_err(|_| malformed())? {
         None => {
-            members.push(Key::from(ENTITIES_MEMBER), Value::Array(every_allowed_type(restriction)?));
+            members.push(Key::from(ENTITIES_MEMBER), Value::Array(every_allowed_type(restriction, context)?));
             Ok(Narrowing::Narrowed)
         }
         Some(entities @ Value::Null) => {
-            *entities = Value::Array(every_allowed_type(restriction)?);
+            *entities = Value::Array(every_allowed_type(restriction, context)?);
             Ok(Narrowing::Narrowed)
         }
         Some(Value::Array(items)) if items.is_empty() => {
-            *items = every_allowed_type(restriction)?;
+            *items = every_allowed_type(restriction, context)?;
             Ok(Narrowing::Narrowed)
         }
         Some(Value::Array(items)) => narrow_selectors(items, restriction, context),
@@ -229,10 +242,10 @@ pub fn narrow_query_document(document: &mut Value, restriction: &CompiledTypeRes
 }
 
 /// One selector per allowed type, standing in for selectors that named every type.
-fn every_allowed_type(restriction: &CompiledTypeRestriction) -> Result<Array, TypeError> {
+fn every_allowed_type(restriction: &CompiledTypeRestriction, context: &ResolvedContext) -> Result<Array, TypeError> {
     let allowed = names::allowed(restriction)?;
 
-    allowed.iter().map(|iri| selector_for(&Object::new(), iri.as_str())).collect()
+    allowed.iter().map(|iri| selector_for(&Object::new(), iri.as_str(), context)).collect()
 }
 
 /// Narrows a non-empty list of selectors in place.
@@ -249,7 +262,7 @@ fn narrow_selectors(items: &mut Array, restriction: &CompiledTypeRestriction, co
             return Err(TypeError::MalformedBody { expected: QUERY_OBJECT });
         };
 
-        match selector.get_unique_mut(TYPE_MEMBER).map_err(|_| unreadable())? {
+        match type_member_mut(&mut selector, context).map_err(|_| unreadable())? {
             Some(Value::String(selected)) => {
                 let parsed = TypeSelection::parse(selected)?;
                 match names::narrow_selection(&parsed, restriction, context) {
@@ -269,7 +282,7 @@ fn narrow_selectors(items: &mut Array, restriction: &CompiledTypeRestriction, co
             }
             None | Some(Value::Null) => {
                 for iri in allowed {
-                    narrowed.push(selector_for(&selector, iri.as_str())?);
+                    narrowed.push(selector_for(&selector, iri.as_str(), context)?);
                 }
                 narrowing = Narrowing::Narrowed;
             }
@@ -286,17 +299,17 @@ fn narrow_selectors(items: &mut Array, restriction: &CompiledTypeRestriction, co
     Ok(narrowing)
 }
 
-/// Copies a selector and gives it one type, in the place its own `type` held if it had one.
-fn selector_for(selector: &Object, entity_type: &str) -> Result<Value, TypeError> {
+/// Copies a selector and gives it one type, in the member that asserted its type if it had one.
+fn selector_for(selector: &Object, entity_type: &str, context: &ResolvedContext) -> Result<Value, TypeError> {
     // One copy per allowed type: every selector keeps the other members and differs only in `type`.
     let mut copy = selector.clone();
 
-    match copy.get_unique_mut(TYPE_MEMBER) {
+    match type_member_mut(&mut copy, context) {
         Ok(Some(slot)) => *slot = Value::from(entity_type),
         Ok(None) => {
             copy.push(Key::from(TYPE_MEMBER), Value::from(entity_type));
         }
-        Err(_) => {
+        Err(RepeatedTypeMember) => {
             return Err(TypeError::UnreadableType { at: Location::QueryBody });
         }
     }
@@ -314,10 +327,14 @@ mod tests {
 
     const VEHICLE: &str = "https://uri.fiware.org/ns/data-models#Vehicle";
 
+    /// The core context's keyword aliases, as every request's context carries them, and the
+    /// names these tests write types with.
     fn context() -> ResolvedContext {
         ResolvedContext::from_json(
             r#"{
                 "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "id": "@id",
+                "type": "@type",
                 "Vehicle": "https://uri.fiware.org/ns/data-models#Vehicle",
                 "Car": "https://uri.fiware.org/ns/data-models#Vehicle",
                 "Building": "https://uri.fiware.org/ns/data-models#Building"
@@ -336,7 +353,22 @@ mod tests {
     }
 
     fn types_of(entity: &Value, at: &Location) -> Result<Vec<Term>, TypeError> {
-        super::types_of(entity.as_object().expect("the test entity is an object"), at)
+        super::types_of(entity.as_object().expect("the test entity is an object"), &context(), at)
+    }
+
+    /// The test context with a caller's own alias of `@type` added.
+    fn aliasing_context() -> ResolvedContext {
+        ResolvedContext::from_json(
+            r#"{
+                "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "id": "@id",
+                "type": "@type",
+                "kind": "@type",
+                "Vehicle": "https://uri.fiware.org/ns/data-models#Vehicle",
+                "Building": "https://uri.fiware.org/ns/data-models#Building"
+            }"#,
+        )
+        .expect("the test context should process")
     }
 
     /// The `entities` member of a narrowed `Query` body.
@@ -410,8 +442,8 @@ mod tests {
 
     #[test]
     fn a_stored_type_the_context_cannot_expand_is_refused_without_naming_it() {
-        // An empty context expands no bare term, so the stored name is unresolvable.
-        let bare = ResolvedContext::from_json("{}").expect("the test context should process");
+        // A context with no vocabulary expands no bare term, so the stored name is unresolvable.
+        let bare = ResolvedContext::from_json(r#"{"type": "@type"}"#).expect("the test context should process");
         let stored = json!({ "id": "urn:e:1", "type": "Building" });
 
         assert_eq!(
@@ -596,7 +628,7 @@ mod tests {
         entity.push(Key::from("type"), json!("Building"));
 
         assert_eq!(
-            super::types_of(&entity, &Location::Payload),
+            super::types_of(&entity, &context(), &Location::Payload),
             Err(TypeError::UnreadableType { at: Location::Payload })
         );
     }
@@ -639,5 +671,137 @@ mod tests {
             document.compact_print().to_string(),
             r#"{"type":"Query","entities":[{"type":"Vehicle"}],"q":"speed>40"}"#
         );
+    }
+
+    #[test]
+    fn a_type_written_under_the_type_keyword_is_read() {
+        // NGSI-LD v1.9.1 clause 4.4: a request may use `@type` in place of `type`.
+        assert_eq!(types_of(&json!({ "@type": "Building" }), &Location::Payload), Ok(vec![Term::new("Building")]));
+        assert_eq!(
+            types_of(&json!({ "@type": ["Vehicle", "Building"] }), &Location::Payload),
+            Ok(vec![Term::new("Vehicle"), Term::new("Building")])
+        );
+    }
+
+    #[test]
+    fn a_merge_patch_adding_a_forbidden_type_under_the_type_keyword_is_refused() {
+        // A merge patch is checked with the type optional, because the pre-flight already judged
+        // the stored entity. The broker applies `@type` exactly as it applies `type`.
+        let patch = json!({ "@type": "Building" });
+
+        assert_eq!(
+            check_entity(&patch, &restriction(&["Vehicle"]), &context(), MemberOnWrite::Optional, &Location::Payload),
+            Err(TypeError::TypeDenied {
+                entity_type: Term::new("Building")
+            })
+        );
+    }
+
+    #[test]
+    fn a_forbidden_type_under_a_callers_alias_of_the_type_keyword_is_refused() {
+        let patch = json!({ "kind": "Building" });
+
+        assert_eq!(
+            check_entity(
+                &patch,
+                &restriction(&["Vehicle"]),
+                &aliasing_context(),
+                MemberOnWrite::Optional,
+                &Location::Payload
+            ),
+            Err(TypeError::TypeDenied {
+                entity_type: Term::new("Building")
+            })
+        );
+    }
+
+    #[test]
+    fn a_create_naming_an_allowed_type_under_the_type_keyword_is_accepted() {
+        let entity = json!({ "id": "urn:e:1", "@type": "Vehicle" });
+
+        assert_eq!(
+            check_entity(&entity, &restriction(&["Vehicle"]), &context(), MemberOnWrite::Required, &Location::Payload),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn an_entity_asserting_its_types_in_two_members_is_unreadable() {
+        for entity in [
+            json!({ "type": "Vehicle", "@type": "Building" }),
+            json!({ "@type": "Vehicle", "kind": "Building" }),
+        ] {
+            assert_eq!(
+                check_entity(
+                    &entity,
+                    &restriction(&["Vehicle"]),
+                    &aliasing_context(),
+                    MemberOnWrite::Optional,
+                    &Location::Payload
+                ),
+                Err(TypeError::UnreadableType { at: Location::Payload }),
+                "{entity}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_batch_entity_naming_a_forbidden_type_under_the_type_keyword_is_refused() {
+        let batch = json!([{ "id": "urn:e:1", "type": "Vehicle" }, { "id": "urn:e:2", "@type": "Building" }]);
+
+        assert_eq!(
+            check_write_body(&batch, &restriction(&["Vehicle"]), &context(), MemberOnWrite::Required),
+            Err(TypeError::TypeDenied {
+                entity_type: Term::new("Building")
+            })
+        );
+    }
+
+    #[test]
+    fn a_query_body_selector_naming_a_forbidden_type_under_the_type_keyword_is_refused() {
+        // Read as naming no type, the selector would be given the allowed types beside its own,
+        // and a JSON-LD 1.1 broker merges the two into one selector that still names `Building`.
+        let mut document = json!({ "type": "Query", "entities": [{ "@type": "Building" }] });
+
+        assert_eq!(
+            narrow_query_document(&mut document, &restriction(&["Vehicle"]), &context()),
+            Err(TypeError::TypeDenied {
+                entity_type: Term::new("Building")
+            })
+        );
+    }
+
+    #[test]
+    fn a_query_body_selector_under_a_callers_alias_is_narrowed_in_its_own_member() {
+        let mut document = json!({ "type": "Query", "entities": [{ "kind": "Vehicle,Building", "idPattern": "urn:.*" }] });
+
+        assert_eq!(
+            narrow_query_document(&mut document, &restriction(&["Vehicle"]), &aliasing_context()),
+            Ok(Narrowing::Narrowed)
+        );
+
+        assert_eq!(entities(&document), Some(&json!([{ "kind": "Vehicle", "idPattern": "urn:.*" }])));
+    }
+
+    #[test]
+    fn a_selector_asserting_its_type_in_two_members_is_refused() {
+        let mut document = json!({ "type": "Query", "entities": [{ "type": "Vehicle", "@type": "Building" }] });
+
+        assert_eq!(
+            narrow_query_document(&mut document, &restriction(&["Vehicle"]), &context()),
+            Err(TypeError::UnreadableType { at: Location::QueryBody })
+        );
+    }
+
+    #[test]
+    fn a_selector_with_a_null_type_keyword_is_given_the_allowed_type_in_that_member() {
+        let mut document = json!({ "type": "Query", "entities": [{ "@type": null, "idPattern": "urn:.*" }] });
+
+        assert_eq!(
+            narrow_query_document(&mut document, &restriction(&["Vehicle"]), &context()),
+            Ok(Narrowing::Narrowed)
+        );
+
+        assert_eq!(entities(&document), Some(&json!([{ "@type": VEHICLE, "idPattern": "urn:.*" }])));
     }
 }

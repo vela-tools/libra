@@ -168,18 +168,73 @@ const RENAMING_CONTEXT: &str = r#"{"Building": "https://uri.etsi.org/ngsi-ld/def
 /// Where a caller links the same context from. Libra reads it from disk; the broker never needs it.
 const RENAMING_CONTEXT_URL: &str = "https://contexts.example.test/renaming.jsonld";
 
-/// The value of the `name` the broker holds for `id`, read from the broker itself.
-fn stored_name(stack: &Endpoints, id: &str) -> Option<Value> {
-    let entity: Value = Client::new()
+/// The entity the broker holds as `id`, read from the broker itself.
+fn stored(stack: &Endpoints, id: &str) -> Value {
+    Client::new()
         .get(stack.broker_endpoint(&format!("/ngsi-ld/v1/entities/{id}")))
         .header("NGSILD-Tenant", TENANT)
         .header("Accept", "application/json")
         .send()
         .expect("the broker should answer")
         .json()
-        .expect("the broker should answer with JSON");
+        .expect("the broker should answer with JSON")
+}
 
-    entity.get("name")?.get("value").cloned()
+/// The value of the `name` the broker holds for `id`, read from the broker itself.
+fn stored_name(stack: &Endpoints, id: &str) -> Option<Value> {
+    stored(stack, id).get("name")?.get("value").cloned()
+}
+
+/// Sends a merge patch of `id` as the writer, and reports the status Libra answered.
+fn merge_patch(proxy: &Proxy, id: &str, content_type: &str, body: &str) -> StatusCode {
+    proxy
+        .request(Method::PATCH, &format!("/ngsi-ld/v1/entities/{id}"))
+        .header("NGSILD-Tenant", TENANT)
+        .header("Content-Type", content_type)
+        .bearer_auth(token("writer"))
+        .body(body.to_owned())
+        .send()
+        .expect("the proxy should answer")
+        .status()
+}
+
+#[test]
+fn a_merge_patch_cannot_add_a_forbidden_type_under_the_type_keyword() {
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
+    let id = seed(&stack, "Vehicle");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, VEHICLE_READS_AND_WRITES));
+
+    // NGSI-LD v1.9.1 clause 4.4 lets a request write `@type` in place of `type`, and the broker
+    // applies it to the stored entity as a type.
+    let status = merge_patch(&proxy, &id, "application/json", r#"{"@type":"Building"}"#);
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        stored(&stack, &id).get("type"),
+        Some(&json!("Vehicle")),
+        "the stored entity must keep its one type"
+    );
+}
+
+#[test]
+fn a_merge_patch_cannot_add_a_forbidden_type_under_a_callers_alias_of_the_type_keyword() {
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
+    let id = seed(&stack, "Vehicle");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, VEHICLE_READS_AND_WRITES));
+
+    let status = merge_patch(
+        &proxy,
+        &id,
+        "application/ld+json",
+        r#"{"@context":[{"kind":"@type"},"https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld"],"kind":"Building"}"#,
+    );
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        stored(&stack, &id).get("type"),
+        Some(&json!("Vehicle")),
+        "the stored entity must keep its one type"
+    );
 }
 
 #[test]

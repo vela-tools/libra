@@ -79,7 +79,8 @@ pub async fn check_request(
 
         // The broker's own document: one this layer cannot read is one it cannot show is allowed. Its
         // types are read under the context the broker compacted it with, not the request's.
-        check_coverage(&entity_types(existing).map_err(|_| withheld())?, restriction, preflight.answer_context()).map_err(|_| withheld())?;
+        let compacted_under = preflight.answer_context();
+        check_coverage(&entity_types(existing, compacted_under).map_err(|_| withheld())?, restriction, compacted_under).map_err(|_| withheld())?;
         debug!(registration = %id, "the addressed registration registers allowed types only");
     }
 
@@ -111,7 +112,7 @@ fn check_body(document: Option<&Value>, resource: &Resource, restriction: &Compi
         return Ok(());
     }
 
-    check_coverage(&entity_types(registration)?, restriction, context)
+    check_coverage(&entity_types(registration, context)?, restriction, context)
 }
 
 /// Refuses a coverage the restriction does not include in full.
@@ -185,7 +186,7 @@ fn filter_document(document: &mut Value, restriction: &CompiledTypeRestriction, 
 /// Shown when every type the registration registers, expanded under the request's context, is
 /// allowed; withheld when one is not, when it registers every type, or when it cannot be read.
 fn judge(registration: &Object, restriction: &CompiledTypeRestriction, context: &ResolvedContext) -> Visibility {
-    match entity_types(registration) {
+    match entity_types(registration, context) {
         Ok(Coverage::Types(types)) if types.iter().all(|name| names::allows(restriction, name, context).unwrap_or(false)) => Visibility::Show,
         Ok(Coverage::Types(_) | Coverage::Every) | Err(Unreadable { .. }) => Visibility::Withhold,
     }
@@ -200,10 +201,14 @@ mod tests {
     use libra_policy_model::{entity_type::TypeRestriction, member_on_write::MemberOnWrite, policy::PolicyId};
     use pretty_assertions::assert_eq;
 
+    /// The core context's keyword aliases, which every request's context carries, and the names
+    /// these tests register types with.
     fn context() -> ResolvedContext {
         ResolvedContext::from_json(
             r#"{
                 "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "id": "@id",
+                "type": "@type",
                 "Vehicle": "https://uri.fiware.org/ns/data-models#Vehicle",
                 "Car": "https://uri.fiware.org/ns/data-models#Vehicle",
                 "Building": "https://uri.fiware.org/ns/data-models#Building"
@@ -299,5 +304,31 @@ mod tests {
             })
         );
         assert_eq!(check_body(None, &addressed, &vehicles(), &context()), Ok(()), "a delete carries no body");
+    }
+
+    #[test]
+    fn a_create_registering_a_forbidden_type_under_the_type_keyword_is_refused() {
+        // NGSI-LD v1.9.1 clause 4.4 lets a request write `@type` for `type`, and the broker
+        // registers the source for that type either way.
+        let registration = json!({ "endpoint": "http://source.test", "information": [{ "entities": [{ "@type": "Building" }] }] });
+
+        assert_eq!(
+            check_body(Some(&registration), &Resource::ContextSourceRegistrations, &vehicles(), &context()),
+            Err(TypeError::TypeDenied {
+                entity_type: Term::new("Building")
+            })
+        );
+    }
+
+    #[test]
+    fn a_create_hiding_a_forbidden_type_beside_an_allowed_one_is_refused() {
+        // A JSON-LD 1.1 broker merges the two members into one `EntityInfo` of both types.
+        let registration = json!({ "endpoint": "http://source.test",
+            "information": [{ "entities": [{ "type": "Vehicle", "@type": "Building" }] }] });
+
+        assert!(matches!(
+            check_body(Some(&registration), &Resource::ContextSourceRegistrations, &vehicles(), &context()),
+            Err(TypeError::UnreadableRegistration(_))
+        ));
     }
 }

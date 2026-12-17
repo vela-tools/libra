@@ -5,10 +5,12 @@ use crate::{
     registration::{ENTITIES_MEMBER, INFORMATION_MEMBER, objects, unique},
 };
 use jstrict::{Object, Value};
-use libra_jsonld_term_expansion::name::Term;
+use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext, type_member::type_member};
 
-/// The member of an `EntityInfo` that names its entity type or types (NGSI-LD 5.2.8).
-const TYPE_MEMBER: &str = "type";
+/// The refusal for an `EntityInfo` that asserts its types in more than one member.
+const REPEATED_TYPE: Unreadable = Unreadable {
+    reason: "an EntityInfo asserts its type in more than one member",
+};
 
 /// The entity types a registration registers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,17 +24,22 @@ pub enum Coverage {
 
 /// The entity types a registration, or an update fragment carrying `information`, registers.
 ///
-/// Every `EntityInfo` of every `RegistrationInfo` contributes its `type`, which NGSI-LD allows to
-/// be one name or several. One `RegistrationInfo` without `entities` makes the coverage
-/// [`Coverage::Every`].
+/// Every `EntityInfo` of every `RegistrationInfo` contributes its type (NGSI-LD 5.2.8), which
+/// NGSI-LD allows to be one name or several. One `RegistrationInfo` without `entities` makes the
+/// coverage [`Coverage::Every`].
+///
+/// An `EntityInfo`'s type is read from whichever of its members asserts the JSON-LD `@type` under
+/// `context`, the context the registration is written in: `type` under the core context, `@type`
+/// itself (NGSI-LD v1.9.1 clause 4.4), or an alias the caller's context defines. The broker
+/// registers every one of them.
 ///
 /// # Errors
 ///
 /// Returns [`Unreadable`] when `information` is absent, empty or not a list of objects, when an
-/// `entities` member is empty or not a list of objects, and when an `EntityInfo` has no `type` or
-/// one that is neither a string nor a non-empty list of strings, and when any of the members it
-/// reads is named twice.
-pub fn entity_types(registration: &Object) -> Result<Coverage, Unreadable> {
+/// `entities` member is empty or not a list of objects, when an `EntityInfo` has no type, asserts
+/// it in more than one member, or gives one that is neither a string nor a non-empty list of
+/// strings, and when any of the members it reads is named twice.
+pub fn entity_types(registration: &Object, context: &ResolvedContext) -> Result<Coverage, Unreadable> {
     let information = objects(
         unique(registration, INFORMATION_MEMBER)?,
         "its information is not a list of RegistrationInfo objects",
@@ -49,7 +56,7 @@ pub fn entity_types(registration: &Object) -> Result<Coverage, Unreadable> {
         };
 
         for entity in entities {
-            types.extend(types_of(entity)?);
+            types.extend(types_of(entity, context)?);
         }
     }
 
@@ -57,12 +64,12 @@ pub fn entity_types(registration: &Object) -> Result<Coverage, Unreadable> {
 }
 
 /// The types one `EntityInfo` names.
-fn types_of(entity: &Object) -> Result<Vec<Term>, Unreadable> {
+fn types_of(entity: &Object, context: &ResolvedContext) -> Result<Vec<Term>, Unreadable> {
     let unreadable = Unreadable {
         reason: "an EntityInfo type is not an entity type name or a list of them",
     };
 
-    match unique(entity, TYPE_MEMBER)? {
+    match type_member(entity, context).map_err(|_| REPEATED_TYPE)? {
         Some(Value::String(name)) => Ok(vec![Term::new(name.as_str())]),
         Some(Value::Array(names)) if !names.is_empty() => names.iter().map(|name| name.as_str().map(Term::new).ok_or(unreadable)).collect(),
         None | Some(Value::Null | Value::Boolean(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => Err(unreadable),
@@ -75,8 +82,13 @@ mod tests {
     use jstrict::json;
     use pretty_assertions::assert_eq;
 
+    /// The core context's keyword aliases, which every request's context carries.
+    fn context() -> ResolvedContext {
+        ResolvedContext::from_json(r#"{"@vocab": "https://example.test/", "id": "@id", "type": "@type"}"#).expect("the test context should process")
+    }
+
     fn coverage(registration: &Value) -> Result<Coverage, Unreadable> {
-        entity_types(registration.as_object().expect("the test registration is an object"))
+        entity_types(registration.as_object().expect("the test registration is an object"), &context())
     }
 
     fn types(names: &[&str]) -> Coverage {
@@ -133,8 +145,36 @@ mod tests {
             json!({ "information": [{ "entities": [{ "type": "Vehicle", "type": "Building" }] }] }),
             json!({ "information": [{ "entities": [{ "type": "Vehicle" }], "entities": [{ "type": "Building" }] }] }),
             json!({ "information": [], "information": [{ "entities": [{ "type": "Vehicle" }] }] }),
+            json!({ "information": [{ "entities": [{ "type": "Vehicle", "@type": "Building" }] }] }),
         ] {
             assert!(coverage(&registration).is_err(), "{registration}");
         }
+    }
+
+    #[test]
+    fn an_entity_info_typed_under_the_type_keyword_registers_that_type() {
+        // NGSI-LD v1.9.1 clause 4.4: a request may use `@type` in place of `type`.
+        assert_eq!(
+            coverage(&json!({ "information": [{ "entities": [{ "@type": "Vault" }] }] })),
+            Ok(types(&["Vault"]))
+        );
+    }
+
+    #[test]
+    fn an_entity_info_typed_under_a_callers_alias_registers_that_type() {
+        let context = ResolvedContext::from_json(r#"{"type": "@type", "kind": "@type"}"#).expect("the test context should process");
+        let registration = json!({ "information": [{ "entities": [{ "kind": "Vault" }] }] });
+
+        assert_eq!(
+            entity_types(registration.as_object().expect("the test registration is an object"), &context),
+            Ok(types(&["Vault"]))
+        );
+    }
+
+    #[test]
+    fn an_entity_info_asserting_its_type_twice_is_refused_as_such() {
+        let registration = json!({ "information": [{ "entities": [{ "type": "Vehicle", "@type": "Vault" }] }] });
+
+        assert_eq!(coverage(&registration), Err(REPEATED_TYPE));
     }
 }

@@ -367,6 +367,7 @@ mod tests {
     mod shared_attributes;
     mod stored_context;
     mod stored_entities;
+    mod type_keyword;
 
     use super::*;
     use axum::body::Body;
@@ -397,8 +398,12 @@ mod tests {
     const ENTITY: &str = "urn:ngsi-ld:Vehicle:1";
     const VEHICLE: &str = "https://uri.fiware.org/ns/data-models#Vehicle";
 
+    /// The request's context as the context layer leaves it: the core context's keyword aliases,
+    /// which the core context composed last keeps for every request, and the caller's names.
     const CONTEXT: &str = r#"{
         "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+        "id": "@id",
+        "type": "@type",
         "Vehicle": "https://uri.fiware.org/ns/data-models#Vehicle",
         "Car": "https://uri.fiware.org/ns/data-models#Vehicle",
         "Building": "https://uri.fiware.org/ns/data-models#Building"
