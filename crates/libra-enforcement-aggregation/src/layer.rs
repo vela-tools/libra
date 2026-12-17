@@ -174,6 +174,13 @@ fn check(request: Request, restriction: &AggregationRestriction, short_period: S
         return Ok(Request::from_parts(parts, body));
     }
 
+    // Whether a batch query's answer aggregates is decided by the query string on one broker and by
+    // a body member the specification does not define on another, so no reading of the request
+    // tells whether the answer holds instances.
+    if matches!(operation.resource, Resource::TemporalBatchQuery) && matches!(restriction.unaggregated(), UnaggregatedReads::Disallowed) {
+        return Err(AggregationError::BatchQueryRefused);
+    }
+
     check_temporal_read(parts, body, &operation.resource, restriction, short_period, open_ends)
 }
 
@@ -458,6 +465,7 @@ mod tests {
             r#"{"type":"Query","aggrParams":{"aggrMethods":"max"}}"#,
             r#"{"type":"Query","temporalQ":{"timerel":"after","timeAt":"2020-01-01T00:00:00Z","aggrMethods":["max"]}}"#,
             r#"{"type":"Query","aggrMethods":"max"}"#,
+            r#"{"type":"Query","aggrParams":{"aggrMethods":"avg"},"aggrQ":{"aggrMethods":["max"]}}"#,
         ] {
             let seen = Seen::default();
             let response = batch_query(BATCH, body, ONLY_AVG, ShortPeriod::Refuse, &seen).await;
@@ -504,7 +512,7 @@ mod tests {
     #[tokio::test]
     async fn a_batch_query_body_that_is_not_a_json_object_is_a_bad_request() {
         for body in ["type=Query", "[1, 2]"] {
-            let response = batch_query(BATCH, body, AVERAGES_ONLY, ShortPeriod::Refuse, &Seen::default()).await;
+            let response = batch_query(BATCH, body, ONLY_AVG, ShortPeriod::Refuse, &Seen::default()).await;
 
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
         }
@@ -736,6 +744,52 @@ mod tests {
         let raised = batch_query(BATCH, body, HOURLY_AVG, ShortPeriod::Raise, &seen).await;
         assert_eq!(raised.status(), StatusCode::OK);
         assert!(seen.body().contains(r#""timeAt":"2026-03-01T10:00:00.000Z""#), "{}", seen.body());
+    }
+
+    #[tokio::test]
+    async fn a_batch_query_is_refused_when_unaggregated_reads_are_disallowed() {
+        // Whether its answer aggregates is the broker's reading of the query string on one broker and
+        // of a body member the specification does not define on another, so no body is held to it.
+        for (uri, body) in [
+            (
+                "/ngsi-ld/v1/temporal/entityOperations/query?options=aggregatedValues&timerel=between&timeAt=2026-03-01T10:00:00Z&endTimeAt=2026-03-01T11:00:00Z",
+                r#"{"type":"Query","entities":[{"type":"Sensor"}],"aggrParams":{"aggrMethods":"avg","aggrPeriodDuration":"PT1H"}}"#,
+            ),
+            (
+                BATCH,
+                r#"{"type":"Query","entities":[{"type":"Sensor"}],"temporalQ":{"timerel":"between","timeAt":"2026-03-01T10:00:00Z","endTimeAt":"2026-03-01T11:00:00Z"},"aggrParams":{"aggrMethods":"avg","aggrPeriodDuration":"PT1H"}}"#,
+            ),
+            (
+                BATCH,
+                r#"{"type":"Query","entities":[{"type":"Sensor"}],"temporalQ":{"timerel":"between","timeAt":"2026-03-01T10:00:00Z","endTimeAt":"2026-03-01T11:00:00Z"},"aggrQ":{"aggrMethods":"avg","aggrPeriodDuration":"PT1H"}}"#,
+            ),
+        ] {
+            let seen = Seen::default();
+            let response = batch_query(uri, body, AVERAGES_ONLY, ShortPeriod::Raise, &seen).await;
+
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{body}");
+            assert_eq!(seen.uri(), None, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_window_of_a_batch_query_is_the_one_in_its_body() {
+        // The broker applies the body's `temporalQ` and nothing in the query string, so bounds there
+        // do not close a body that names none.
+        let uri =
+            "/ngsi-ld/v1/temporal/entityOperations/query?options=aggregatedValues&timerel=between&timeAt=2026-03-01T10:00:00Z&endTimeAt=2026-03-01T12:00:00Z";
+        let unbounded = r#"{"type":"Query","entities":[{"type":"Sensor"}],"aggrParams":{"aggrMethods":"avg","aggrPeriodDuration":"PT1H"}}"#;
+
+        let seen = Seen::default();
+        let refused = batch_query(uri, unbounded, HOURLY_AVG, ShortPeriod::Raise, &seen).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_eq!(seen.uri(), None);
+
+        let bounded = r#"{"type":"Query","entities":[{"type":"Sensor"}],"temporalQ":{"timerel":"between","timeAt":"2026-03-01T10:00:00Z","endTimeAt":"2026-03-01T12:00:00Z"},"aggrParams":{"aggrMethods":"avg","aggrPeriodDuration":"PT1H"}}"#;
+        let seen = Seen::default();
+        let answered = batch_query(uri, bounded, HOURLY_AVG, ShortPeriod::Refuse, &seen).await;
+        assert_eq!(answered.status(), StatusCode::OK);
+        assert_eq!(seen.body(), bounded);
     }
 
     #[tokio::test]

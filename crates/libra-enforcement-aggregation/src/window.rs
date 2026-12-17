@@ -120,8 +120,10 @@ impl WindowChecks {
 /// Checks every window an aggregated read names, wherever it names one.
 ///
 /// `body` is `None` for a read without a `Query` body, and `Some(None)` for a body without a
-/// `temporalQ`. A query string that bounds nothing beside a body is not a window of its own: the
-/// body's is the one the read names. A read that bounds nothing anywhere names an open window.
+/// `temporalQ`. Beside a body, the body's window is the one the broker applies (NGSI-LD clause
+/// 6.24.3.1 defines no query parameters), so a body without a `temporalQ` names an open window
+/// whatever the query string bounds. Bounds in that query string are held to the grid all the
+/// same, and one that bounds nothing is not a window of its own.
 ///
 /// # Errors
 ///
@@ -132,18 +134,15 @@ pub fn check_windows(
     body: Option<Option<TemporalSelector<'_>>>,
     open_ends: OpenEnds,
 ) -> Result<WindowChecks, AggregationError> {
-    let query_bounds = query.bounds_anything();
-
-    let query = if query_bounds || body.is_none() {
+    let query = if query.bounds_anything() || body.is_none() {
         check_window(grid, query, open_ends)?
     } else {
         WindowCheck::OnGrid
     };
 
     let body = match body {
-        Some(Some(temporal)) => check_window(grid, temporal, open_ends)?,
-        Some(None) if !query_bounds => check_window(grid, TemporalSelector::default(), open_ends)?,
-        Some(None) | None => WindowCheck::OnGrid,
+        Some(temporal) => check_window(grid, temporal.unwrap_or_default(), open_ends)?,
+        None => WindowCheck::OnGrid,
     };
 
     Ok(WindowChecks { query, body })
@@ -371,11 +370,12 @@ mod tests {
     }
 
     #[test]
-    fn a_body_without_a_temporal_query_reads_the_window_its_query_string_bounds() {
+    fn a_body_without_a_temporal_query_names_an_open_window_whatever_its_query_string_bounds() {
         let on = selector(Some("between"), Some("2026-03-01T10:00:00Z"), Some("2026-03-01T12:00:00Z"));
 
+        assert_eq!(check_windows(hourly(), on, Some(None), OpenEnds::Refused), Err(AggregationError::OpenWindow));
         assert_eq!(
-            check_windows(hourly(), on, Some(None), OpenEnds::Refused),
+            check_windows(hourly(), on, Some(None), OpenEnds::ClosedBelow),
             Ok(WindowChecks {
                 query: WindowCheck::OnGrid,
                 body: WindowCheck::OnGrid,

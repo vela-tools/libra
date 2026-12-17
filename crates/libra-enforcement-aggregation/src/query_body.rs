@@ -2,9 +2,9 @@
 //!
 //! NGSI-LD clause 5.2.23 carries a query's aggregation in its `aggrParams` member, an
 //! `AggregationParams` (clause 5.2.44). Brokers have also read `aggrMethods` and
-//! `aggrPeriodDuration` from `temporalQ` and from the top level of the document. All three places
-//! are read and all three are rewritten, because a value in the place Libra did not look is a value
-//! nothing checked.
+//! `aggrPeriodDuration` from `temporalQ`, from an `aggrQ` member the specification does not define,
+//! and from the top level of the document. All four places are read and all four are rewritten,
+//! because a value in the place Libra did not look is a value nothing checked.
 
 use crate::{enforce::RequestedAggregation, error::AggregationError};
 use axum::http::request::Parts;
@@ -26,6 +26,10 @@ const METHODS: &str = "aggrMethods";
 const PERIOD: &str = "aggrPeriodDuration";
 /// The `AggregationParams` member of a `Query` (clause 5.2.23).
 const AGGREGATION_PARAMS: &str = "aggrParams";
+/// The member Scorpio reads a `Query`'s aggregation from in place of `aggrParams`.
+const AGGREGATION_QUERY: &str = "aggrQ";
+/// Every member of a `Query` that carries aggregation of its own.
+const NESTED: [&str; 3] = [TEMPORAL_QUERY_MEMBER, AGGREGATION_PARAMS, AGGREGATION_QUERY];
 
 /// Whether a raised period was written into the body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +82,7 @@ pub fn collect(document: &Value, requested: &mut RequestedAggregation) -> Result
 
     collect_object(root, requested)?;
 
-    for nested in [TEMPORAL_QUERY_MEMBER, AGGREGATION_PARAMS] {
+    for nested in NESTED {
         if let Some(object) = nested_object(root, nested)? {
             collect_object(object, requested)?;
         }
@@ -95,8 +99,8 @@ pub fn collect(document: &Value, requested: &mut RequestedAggregation) -> Result
 ///
 /// # Errors
 ///
-/// Returns [`AggregationError::MalformedBody`] if `temporalQ` or `aggrParams` is named twice: the
-/// occurrence raised here need not be the one the broker reads.
+/// Returns [`AggregationError::MalformedBody`] if `temporalQ`, `aggrParams` or `aggrQ` is named
+/// twice: the occurrence raised here need not be the one the broker reads.
 pub fn raise_period(document: &mut Value, minimum: &IsoDuration) -> Result<Raised, AggregationError> {
     let Some(root) = document.as_object_mut() else {
         return Ok(Raised::Nowhere);
@@ -104,7 +108,7 @@ pub fn raise_period(document: &mut Value, minimum: &IsoDuration) -> Result<Raise
 
     let mut raised = raise_in(root, minimum);
 
-    for nested in [TEMPORAL_QUERY_MEMBER, AGGREGATION_PARAMS] {
+    for nested in NESTED {
         if let Some(object) = root.get_unique_mut(nested).map_err(|_| repeated())?.and_then(Value::as_object_mut)
             && raise_in(object, minimum) == Raised::InBody
         {
@@ -176,7 +180,7 @@ fn nested_object<'a>(root: &'a Object, name: &'static str) -> Result<Option<&'a 
         None | Some(Value::Null) => Ok(None),
         Some(Value::Object(object)) => Ok(Some(object)),
         Some(Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => Err(AggregationError::MalformedBody {
-            reason: "its temporalQ or aggrParams member is not an object",
+            reason: "its temporalQ, aggrParams or aggrQ member is not an object",
         }),
     }
 }
@@ -272,12 +276,16 @@ mod tests {
             "type": "Query",
             "aggrMethods": "sum",
             "temporalQ": {"aggrMethods": ["min"], "aggrPeriodDuration": "PT5M"},
-            "aggrParams": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H"}
+            "aggrParams": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H"},
+            "aggrQ": {"aggrMethods": ["max"], "aggrPeriodDuration": "PT1M"}
         });
 
         assert_eq!(
             collected(&document),
-            Ok((vec![AggregationMethod::Sum, AggregationMethod::Min, AggregationMethod::Avg], 2))
+            Ok((
+                vec![AggregationMethod::Sum, AggregationMethod::Min, AggregationMethod::Avg, AggregationMethod::Max],
+                3
+            ))
         );
     }
 
@@ -297,6 +305,7 @@ mod tests {
     fn a_member_of_the_wrong_shape_is_a_malformed_body() {
         for document in [
             json!({"aggrParams": "avg"}),
+            json!({"aggrQ": "avg"}),
             json!({"temporalQ": ["avg"]}),
             json!({"aggrMethods": 3}),
             json!({"aggrParams": {"aggrPeriodDuration": 3600}}),
@@ -310,7 +319,8 @@ mod tests {
         let mut document = json!({
             "type": "Query",
             "temporalQ": {"timerel": "after", "aggrPeriodDuration": "PT5M"},
-            "aggrParams": {"aggrMethods": "avg"}
+            "aggrParams": {"aggrMethods": "avg"},
+            "aggrQ": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1M"}
         });
 
         assert_eq!(raise_period(&mut document, &IsoDuration::parse("PT1H").unwrap()), Ok(Raised::InBody));
@@ -319,7 +329,8 @@ mod tests {
             json!({
                 "type": "Query",
                 "temporalQ": {"timerel": "after", "aggrPeriodDuration": "PT1H"},
-                "aggrParams": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H"}
+                "aggrParams": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H"},
+                "aggrQ": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H"}
             })
         );
     }
@@ -374,6 +385,7 @@ mod tests {
             json!({"aggrMethods": "avg", "aggrMethods": "max"}),
             json!({"aggrParams": {"aggrMethods": "avg", "aggrPeriodDuration": "PT1H", "aggrPeriodDuration": "PT1M"}}),
             json!({"aggrParams": {"aggrMethods": "avg"}, "aggrParams": {"aggrMethods": "max"}}),
+            json!({"aggrQ": {"aggrMethods": "avg"}, "aggrQ": {"aggrMethods": "max"}}),
         ] {
             assert_eq!(collected(&document), Err(repeated.clone()), "{document}");
         }

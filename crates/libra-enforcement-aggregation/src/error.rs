@@ -89,6 +89,15 @@ pub enum AggregationError {
     #[error("existing subscriptions may not be read, changed or deleted under an aggregation restriction")]
     SubscriptionsRefused,
 
+    /// The policy disallows unaggregated reads and the request is a temporal batch query.
+    ///
+    /// NGSI-LD gives the `Query` body of `POST /temporal/entityOperations/query` no member that
+    /// selects the representation, and brokers decide whether its answer aggregates in different
+    /// places: one by `options` in the query string, another by a member of the body that the
+    /// specification does not define. No request is one that every broker answers in aggregate.
+    #[error("this policy allows temporal reads only as aggregatedValues, which a temporal batch query cannot be held to; use GET /temporal/entities")]
+    BatchQueryRefused,
+
     /// The request reached this layer without a decision.
     ///
     /// A wiring fault: authorization runs above every enforcement layer and attaches a decision to
@@ -165,6 +174,7 @@ impl AggregationError {
             | Self::WindowTooShort { .. }
             | Self::OpenWindow
             | Self::SubscriptionsRefused
+            | Self::BatchQueryRefused
             | Self::RawValues => Problem::Forbidden(self.to_string()),
             Self::MethodsMissing
             | Self::IncomparablePeriod { .. }
