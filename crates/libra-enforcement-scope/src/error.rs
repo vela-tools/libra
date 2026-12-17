@@ -116,6 +116,17 @@ pub enum ScopeError {
         reason: String,
     },
 
+    /// Narrowing a `scopeQ` conjunction to the allowed scopes would write too many conjunctions.
+    ///
+    /// A scope of a conjunction that narrows to several patterns distributes the conjunction over
+    /// them, since the grammar has no disjunction inside a group. The count multiplies with every
+    /// such scope, so past the limit the filter is refused rather than rewritten.
+    #[error("narrowing a scopeQ conjunction to the allowed scopes would write more than {limit} conjunctions")]
+    ConjunctionTooBroad {
+        /// How many conjunctions one conjunction may become.
+        limit: usize,
+    },
+
     /// The query carries more than one spelling of `scopeQ`.
     #[error(transparent)]
     AmbiguousParameter(#[from] AmbiguousParameter),
@@ -196,6 +207,7 @@ impl ScopeError {
             Self::UnreadableScope { .. }
             | Self::MalformedScope { .. }
             | Self::MalformedExpression { .. }
+            | Self::ConjunctionTooBroad { .. }
             | Self::AmbiguousParameter(_)
             | Self::MalformedBody { .. }
             | Self::Body(DocumentError::NotJson)

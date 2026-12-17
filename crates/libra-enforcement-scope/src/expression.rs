@@ -1,22 +1,33 @@
 //! The `scopeQ` grammar, parsed rather than split.
 //!
-//! `scopeQ` is a boolean expression over scope paths, not a list: `;` is conjunction, `|` and `,`
-//! are both disjunction (ETSI GS CIM 009 v1.9.1 clause 4.19, `orOp = %x7C / %x2C`), `;` binds
-//! tighter, and parentheses group, the same shape as `q`, which `libra-ngsi-ld-query`'s parser
-//! handles and which this one is modelled on.
+//! `scopeQ` is a boolean expression over scope paths, not a list, and ETSI GS CIM 009 v1.9.1 clause
+//! 4.19 gives it two levels and no more. The expression is a disjunction of alternatives, `|` and `,`
+//! both spelling the disjunction (`orOp = %x7C / %x2C`). An alternative is one scope, or a
+//! conjunction of scopes joined by `;` inside parentheses (`OrScopeQ = %x28 ScopeQ *(andOp ScopeQ)
+//! %x29`). A conjunction stands only inside parentheses, and a group holds scopes and nothing else.
 //!
 //! Splitting the value on `[',', ';']` and re-joining the pieces with `,` would silently turn every
 //! conjunction into a disjunction: a caller asking for entities in `/Madrid/Gardens` **and**
 //! `/Madrid/Parks` would be answered with entities in either, a broader result set than the one they
 //! asked for and than the one the proxy believed it had authorised. Parsing the expression is what
 //! makes narrowing a leaf possible without changing the shape of the caller's filter around it.
+//!
+//! Because nothing nests, the expression is held as a list of alternatives, each one scope or a list
+//! of them, rather than as a tree. Reading it, narrowing it, writing it back and dropping it all
+//! iterate, so the stack an expression takes does not grow with its length or its brackets. The
+//! shapes outside the grammar are refused rather than read: a group inside a group, which would need
+//! a tree again, and a conjunction or disjunction where the grammar has none, whose grouping would be
+//! left to whichever broker reads it.
 
 use crate::{
     error::ScopeError,
     matching::{ScopeCoverage, evaluate_scope_request},
 };
 use libra_policy_model::scope::ScopePattern;
-use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::{
+    fmt::{Display, Formatter, Result as FmtResult},
+    slice,
+};
 
 /// Characters that end a scope path.
 ///
@@ -30,15 +41,40 @@ const SCOPE_TERMINATORS: [char; 9] = [';', '|', ',', '(', ')', ' ', '\t', '\r', 
 /// The two spellings of the disjunction (clause 4.19 `orOp`).
 const OR_OPERATORS: [char; 2] = ['|', ','];
 
-/// A parsed `scopeQ` expression.
+/// How many scopes one expression may name.
+///
+/// A long expression no longer strains the stack, but every scope in it is judged against every
+/// pattern the policy allows, and an expression arrives before anything has been authorised. The
+/// bound is the one a `q` filter is held to.
+const MAX_SCOPES: usize = 128;
+
+/// How many conjunctions narrowing one conjunction may produce.
+///
+/// A scope of a conjunction that the restriction covers only in part becomes the disjunction of the
+/// allowed patterns it covers, and a disjunction cannot stand inside a group, so the conjunction is
+/// distributed over it: `(a|b);c` is written `(a;c)|(b;c)`. Each such scope multiplies the number of
+/// conjunctions by the number of patterns it narrows to, so the count grows exponentially with the
+/// caller's input. Past this bound the filter is refused rather than rewritten.
+const MAX_DISTRIBUTED_CONJUNCTIONS: usize = 64;
+
+/// A parsed `scopeQ` expression: the disjunction of its alternatives.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScopeExpression {
-    /// A leaf: one scope path, possibly with wildcards.
+pub struct ScopeExpression {
+    /// Never empty: a parse reads at least one, and narrowing refuses an expression left with none.
+    alternatives: Vec<Alternative>,
+}
+
+/// One side of the disjunction (clause 4.19 `OrScopeQ`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Alternative {
+    /// One scope, possibly with wildcards.
     Scope(ScopePattern),
-    /// `;`: both sides must hold.
-    And(Box<ScopeExpression>, Box<ScopeExpression>),
-    /// `|` or `,`: either side may hold.
-    Or(Box<ScopeExpression>, Box<ScopeExpression>),
+    /// `(a;b)`: every scope must hold. Never empty.
+    ///
+    /// A scope here may end in `#`, as the scope syntax allows everywhere, although clause 4.19
+    /// reserves that suffix for a scope standing alone. It changes which scopes the operand covers,
+    /// not the shape of the expression.
+    Conjunction(Vec<ScopePattern>),
 }
 
 impl ScopeExpression {
@@ -46,16 +82,20 @@ impl ScopeExpression {
     ///
     /// # Errors
     ///
-    /// Returns [`ScopeError::MalformedExpression`] when the expression does not fit the grammar,
-    /// and [`ScopeError::MalformedScope`] when a leaf is not a usable scope path. Both are
-    /// refusals: an expression Libra cannot read is one whose scopes it cannot check, while the
-    /// broker behind it would apply the expression whole.
+    /// Returns [`ScopeError::MalformedExpression`] when the expression does not fit the grammar or
+    /// names more than [`MAX_SCOPES`] scopes, and [`ScopeError::MalformedScope`] when a leaf is not a
+    /// usable scope path. Both are refusals: an expression Libra cannot read is one whose scopes it
+    /// cannot check, while the broker behind it would apply the expression whole.
     pub fn parse(source: &str) -> Result<Self, ScopeError> {
         let mut parser = Parser::new(source);
-        let expression = parser.parse_disjunction()?;
+        let mut alternatives = vec![parser.parse_alternative()?];
+
+        while parser.eat_disjunction() {
+            alternatives.push(parser.parse_alternative()?);
+        }
         parser.expect_end()?;
 
-        Ok(expression)
+        Ok(Self { alternatives })
     }
 
     /// Builds the disjunction of every pattern a policy allows.
@@ -64,173 +104,208 @@ impl ScopeExpression {
     /// as no filter at all.
     #[must_use]
     pub fn any_of(patterns: &[ScopePattern]) -> Option<Self> {
-        let mut patterns = patterns.iter().rev();
-        // The tree owns its leaves, and the policy's patterns are only borrowed.
-        let mut expression = Self::Scope(patterns.next()?.clone());
-
-        for pattern in patterns {
-            expression = Self::Or(Box::new(Self::Scope(pattern.clone())), Box::new(expression));
+        if patterns.is_empty() {
+            return None;
         }
 
-        Some(expression)
+        // The expression owns its scopes, and the policy's patterns are only borrowed.
+        let alternatives = patterns.iter().cloned().map(Alternative::Scope).collect();
+
+        Some(Self { alternatives })
     }
 
     /// Every scope the expression names, in order of appearance.
     #[must_use]
     pub fn scopes(&self) -> Vec<&ScopePattern> {
-        let mut scopes = Vec::new();
-        self.collect_scopes(&mut scopes);
-
-        scopes
+        self.alternatives.iter().flat_map(Alternative::scopes).collect()
     }
 
-    fn collect_scopes<'expression>(&'expression self, into: &mut Vec<&'expression ScopePattern>) {
-        match self {
-            Self::Scope(scope) => into.push(scope),
-            Self::And(left, right) | Self::Or(left, right) => {
-                left.collect_scopes(into);
-                right.collect_scopes(into);
-            }
-        }
-    }
-
-    /// Rewrites every leaf so the expression asks for no more than the policy allows.
+    /// Rewrites every scope so the expression asks for no more than the policy allows.
     ///
-    /// A leaf already inside the restriction is kept as written; one that is broader is replaced by the
-    /// disjunction of the allowed patterns it covers. A leaf that overlaps nothing the policy allows
-    /// is taken out: a disjunction keeps its other side, and a conjunction is gone with it, since
-    /// an entity in a forbidden scope is not readable for also being in an allowed one. The
-    /// surrounding structure is otherwise untouched, so a conjunction stays a conjunction, which
-    /// is the whole reason this is a tree rather than a list.
+    /// A scope already inside the restriction is kept as written; one that is broader is replaced by
+    /// the disjunction of the allowed patterns it covers. A scope that overlaps nothing the policy
+    /// allows is taken out: the disjunction keeps its other alternatives, and a conjunction is gone
+    /// with it, since an entity in a forbidden scope is not readable for also being in an allowed
+    /// one. A conjunction stays a conjunction, which is the whole reason this is parsed rather than
+    /// split. One of its scopes that narrows to several patterns distributes it over them, so
+    /// `(/Madrid/#;/X)` narrowed on its first scope becomes `(/Madrid/A;/X)|(/Madrid/B;/X)`.
     ///
     /// # Errors
     ///
-    /// Returns [`ScopeError::ScopeDenied`], naming the first leaf that overlaps nothing, when
-    /// nothing of the expression remains.
+    /// Returns [`ScopeError::ScopeDenied`], naming the first scope that overlaps nothing, when
+    /// nothing of the expression remains, and [`ScopeError::ConjunctionTooBroad`] when distributing
+    /// a conjunction would write more than [`MAX_DISTRIBUTED_CONJUNCTIONS`] of them.
     pub fn narrow(&self, allowed: &[ScopePattern]) -> Result<Self, ScopeError> {
         let mut first_denied = None;
+        let mut alternatives = Vec::with_capacity(self.alternatives.len());
 
-        match (self.narrowed(allowed, &mut first_denied)?, first_denied) {
-            (Some(narrowed), _) => Ok(narrowed),
-            (None, Some(scope)) => Err(ScopeError::ScopeDenied { scope }),
-            // An expression loses every leaf only by having one denied, so this is never reached;
-            // it is refused rather than answered with no filter at all.
-            (None, None) => Err(ScopeError::EmptyAllowList),
-        }
-    }
-
-    /// What remains of the expression under the restriction, recording the first leaf denied outright.
-    fn narrowed(&self, allowed: &[ScopePattern], first_denied: &mut Option<ScopePattern>) -> Result<Option<Self>, ScopeError> {
-        match self {
-            Self::Scope(scope) => match evaluate_scope_request(allowed, scope) {
-                // The narrowed tree is a new value; the request's tree is only borrowed.
-                ScopeCoverage::Allowed => Ok(Some(Self::Scope(scope.clone()))),
-                ScopeCoverage::Narrow(narrowed) => Self::any_of(&narrowed).map(Some).ok_or(ScopeError::EmptyAllowList),
-                ScopeCoverage::Denied => {
-                    // Cloned because the error owns the refused scope and the request keeps its own.
-                    first_denied.get_or_insert_with(|| scope.clone());
-                    Ok(None)
-                }
-            },
-            Self::And(left, right) => {
-                let (Some(left), Some(right)) = (left.narrowed(allowed, first_denied)?, right.narrowed(allowed, first_denied)?) else {
-                    return Ok(None);
-                };
-
-                Ok(Some(Self::And(Box::new(left), Box::new(right))))
+        for alternative in &self.alternatives {
+            match alternative {
+                Alternative::Scope(scope) => match evaluate_scope_request(allowed, scope) {
+                    // The narrowed expression is a new value; the request's is only borrowed.
+                    ScopeCoverage::Allowed => alternatives.push(Alternative::Scope(scope.clone())),
+                    ScopeCoverage::Narrow(narrowed) => alternatives.extend(narrowed.into_iter().map(Alternative::Scope)),
+                    ScopeCoverage::Denied => {
+                        // Cloned because the error owns the refused scope and the request keeps its own.
+                        first_denied.get_or_insert_with(|| scope.clone());
+                    }
+                },
+                Alternative::Conjunction(scopes) => alternatives.extend(narrow_conjunction(scopes, allowed, &mut first_denied)?),
             }
-            Self::Or(left, right) => Ok(match (left.narrowed(allowed, first_denied)?, right.narrowed(allowed, first_denied)?) {
-                (Some(left), Some(right)) => Some(Self::Or(Box::new(left), Box::new(right))),
-                (Some(remaining), None) | (None, Some(remaining)) => Some(remaining),
-                (None, None) => None,
-            }),
+        }
+
+        match (alternatives.is_empty(), first_denied) {
+            (false, _) => Ok(Self { alternatives }),
+            (true, Some(scope)) => Err(ScopeError::ScopeDenied { scope }),
+            // An expression loses every alternative only by having a scope denied, so this is never
+            // reached; it is refused rather than answered with no filter at all.
+            (true, None) => Err(ScopeError::EmptyAllowList),
         }
     }
+}
+
+impl Alternative {
+    /// The scopes this alternative names, in order of appearance.
+    fn scopes(&self) -> &[ScopePattern] {
+        match self {
+            Self::Scope(scope) => slice::from_ref(scope),
+            Self::Conjunction(scopes) => scopes,
+        }
+    }
+}
+
+/// What remains of one conjunction under the restriction, as the conjunctions that replace it.
+///
+/// None when a scope of it overlaps nothing the policy allows, which is then recorded as denied
+/// unless an earlier scope of the expression was.
+fn narrow_conjunction(scopes: &[ScopePattern], allowed: &[ScopePattern], first_denied: &mut Option<ScopePattern>) -> Result<Vec<Alternative>, ScopeError> {
+    // For each scope of the conjunction, the patterns that may stand in its place.
+    let mut choices = Vec::with_capacity(scopes.len());
+
+    for scope in scopes {
+        match evaluate_scope_request(allowed, scope) {
+            ScopeCoverage::Allowed => choices.push(vec![scope.clone()]),
+            ScopeCoverage::Narrow(narrowed) => choices.push(narrowed),
+            ScopeCoverage::Denied => {
+                first_denied.get_or_insert_with(|| scope.clone());
+                return Ok(Vec::new());
+            }
+        }
+    }
+
+    // Counted before anything is built, so an expansion past the bound allocates nothing.
+    let count = choices.iter().try_fold(1_usize, |count, choice| count.checked_mul(choice.len()));
+    if count.is_none_or(|count| count > MAX_DISTRIBUTED_CONJUNCTIONS) {
+        return Err(ScopeError::ConjunctionTooBroad {
+            limit: MAX_DISTRIBUTED_CONJUNCTIONS,
+        });
+    }
+
+    let mut conjunctions = vec![Vec::with_capacity(scopes.len())];
+    for choice in &choices {
+        conjunctions = conjunctions
+            .iter()
+            .flat_map(|conjunction: &Vec<ScopePattern>| {
+                choice.iter().map(move |scope| {
+                    let mut extended = conjunction.clone();
+                    extended.push(scope.clone());
+                    extended
+                })
+            })
+            .collect();
+    }
+
+    Ok(conjunctions.into_iter().map(Alternative::Conjunction).collect())
 }
 
 impl Display for ScopeExpression {
     /// Renders the expression back to `scopeQ` syntax.
     ///
-    /// Bracketed where precedence requires it, so what is written out parses back to the same
-    /// tree. Narrowing a leaf of a conjunction into a disjunction is exactly the case that needs
-    /// this: `/Madrid/#;/X` narrowed on the left becomes `(/Madrid/A|/Madrid/B);/X`, and without
-    /// the brackets it would mean something else entirely. A disjunction is always written `|`,
-    /// whichever of its two spellings the caller used, and a scope holds no operator, so every
-    /// scope written out is one scope to the broker too.
+    /// Only in the shapes clause 4.19 defines: a conjunction always inside its parentheses, and a
+    /// disjunction only between alternatives. A broker that holds to the grammar refuses anything
+    /// else, so a conjunction written bare, or a narrowed scope written as a bracketed disjunction
+    /// inside one, would fail a request the restriction allows. A disjunction is always written `|`,
+    /// whichever of its two spellings the caller used, and a scope holds no operator, so every scope
+    /// written out is one scope to the broker too.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Scope(scope) => formatter.write_str(scope.as_str()),
-            Self::And(left, right) => {
-                write_bracketed_if_or(formatter, left)?;
-                formatter.write_str(";")?;
-                write_bracketed_if_or(formatter, right)
+        for (position, alternative) in self.alternatives.iter().enumerate() {
+            if position > 0 {
+                formatter.write_str("|")?;
             }
-            Self::Or(left, right) => write!(formatter, "{left}|{right}"),
+            write!(formatter, "{alternative}")?;
         }
+
+        Ok(())
     }
 }
 
-/// Brackets a disjunction appearing as an operand of a conjunction.
-fn write_bracketed_if_or(formatter: &mut Formatter<'_>, expression: &ScopeExpression) -> FmtResult {
-    if matches!(expression, ScopeExpression::Or(_, _)) {
-        return write!(formatter, "({expression})");
+impl Display for Alternative {
+    /// Renders one alternative, a conjunction in its parentheses.
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Scope(scope) => formatter.write_str(scope.as_str()),
+            Self::Conjunction(scopes) => {
+                formatter.write_str("(")?;
+                for (position, scope) in scopes.iter().enumerate() {
+                    if position > 0 {
+                        formatter.write_str(";")?;
+                    }
+                    formatter.write_str(scope.as_str())?;
+                }
+                formatter.write_str(")")
+            }
+        }
     }
-
-    write!(formatter, "{expression}")
 }
 
 /// A cursor over a `scopeQ` expression.
 struct Parser<'source> {
     source: &'source str,
     offset: usize,
+    /// How many scopes have been read so far.
+    scopes: usize,
 }
 
 impl<'source> Parser<'source> {
     /// Starts a parse.
     const fn new(source: &'source str) -> Self {
-        Self { source, offset: 0 }
+        Self { source, offset: 0, scopes: 0 }
     }
 
-    /// `disjunction := conjunction ( ( "|" / "," ) conjunction )*`
-    fn parse_disjunction(&mut self) -> Result<ScopeExpression, ScopeError> {
-        let mut left = self.parse_conjunction()?;
-
-        while OR_OPERATORS.into_iter().any(|operator| self.eat(operator)) {
-            let right = self.parse_conjunction()?;
-            left = ScopeExpression::Or(Box::new(left), Box::new(right));
+    /// `alternative := "(" scope *( ";" scope ) ")" / scope`
+    fn parse_alternative(&mut self) -> Result<Alternative, ScopeError> {
+        if !self.eat('(') {
+            return self.parse_scope().map(Alternative::Scope);
         }
 
-        Ok(left)
-    }
-
-    /// `conjunction := primary ( ";" primary )*`
-    fn parse_conjunction(&mut self) -> Result<ScopeExpression, ScopeError> {
-        let mut left = self.parse_primary()?;
-
+        let mut scopes = vec![self.parse_scope()?];
         while self.eat(';') {
-            let right = self.parse_primary()?;
-            left = ScopeExpression::And(Box::new(left), Box::new(right));
+            scopes.push(self.parse_scope()?);
         }
 
-        Ok(left)
-    }
-
-    /// `primary := "(" disjunction ")" | scope`
-    fn parse_primary(&mut self) -> Result<ScopeExpression, ScopeError> {
-        if self.eat('(') {
-            let inner = self.parse_disjunction()?;
-            if !self.eat(')') {
-                return Err(self.error("expected ')'"));
-            }
-
-            return Ok(inner);
+        if self.eat(')') {
+            return Ok(Alternative::Conjunction(scopes));
         }
 
-        self.parse_scope()
+        if self.peek().is_some_and(|next| OR_OPERATORS.contains(&next)) {
+            return Err(self.error("a group holds scopes joined by ';' and no disjunction"));
+        }
+
+        Err(self.error("expected ';' or ')'"))
     }
 
     /// `scope := "/" segment ( "/" segment )*`
-    fn parse_scope(&mut self) -> Result<ScopeExpression, ScopeError> {
+    fn parse_scope(&mut self) -> Result<ScopePattern, ScopeError> {
+        // Reached only inside a group: an alternative opens its own bracket before asking for one.
+        if self.peek() == Some('(') {
+            return Err(self.error("groups do not nest"));
+        }
+
+        self.scopes += 1;
+        if self.scopes > MAX_SCOPES {
+            return Err(self.error("too many scopes"));
+        }
+
         let rest = &self.source[self.offset..];
         let raw = &rest[..rest.find(SCOPE_TERMINATORS).unwrap_or(rest.len())];
         self.offset += raw.len();
@@ -241,21 +316,26 @@ impl<'source> Parser<'source> {
 
         // Validated here rather than carried as text: the same check the policy's own patterns
         // passed at load, so both sides of every comparison are known to be well formed.
-        let scope = ScopePattern::new(raw).map_err(|error| ScopeError::MalformedScope {
+        ScopePattern::new(raw).map_err(|error| ScopeError::MalformedScope {
             value: raw.to_owned(),
             reason: error.to_string(),
-        })?;
+        })
+    }
 
-        Ok(ScopeExpression::Scope(scope))
+    /// Consumes a disjunction operator, in either spelling, if one is next.
+    fn eat_disjunction(&mut self) -> bool {
+        OR_OPERATORS.into_iter().any(|operator| self.eat(operator))
     }
 
     /// Fails unless the whole expression has been consumed.
     fn expect_end(&self) -> Result<(), ScopeError> {
-        if self.offset == self.source.len() {
-            return Ok(());
+        match self.peek() {
+            None => Ok(()),
+            // A broker that holds to the grammar refuses a bare conjunction, and one that does not
+            // decides on its own how it binds against a disjunction.
+            Some(';') => Err(self.error("a conjunction of scopes must be in parentheses")),
+            Some(_) => Err(self.error("unexpected trailing input")),
         }
-
-        Err(self.error("unexpected trailing input"))
     }
 
     /// The next character, without consuming it.
@@ -303,31 +383,70 @@ mod tests {
         parse(source).narrow(&patterns(allowed)).expect("it should narrow").to_string()
     }
 
-    #[test]
-    fn a_single_scope_is_a_leaf() {
-        assert_eq!(parse("/Madrid/Gardens"), ScopeExpression::Scope(pattern("/Madrid/Gardens")));
+    fn scope(value: &str) -> Alternative {
+        Alternative::Scope(pattern(value))
     }
 
-    #[test]
-    fn conjunction_binds_tighter_than_disjunction() {
-        assert_eq!(
-            parse("/A;/B|/C"),
-            ScopeExpression::Or(
-                Box::new(ScopeExpression::And(Box::new(parse("/A")), Box::new(parse("/B")))),
-                Box::new(parse("/C")),
-            )
+    fn conjunction(values: &[&str]) -> Alternative {
+        Alternative::Conjunction(patterns(values))
+    }
+
+    fn expression(alternatives: Vec<Alternative>) -> ScopeExpression {
+        ScopeExpression { alternatives }
+    }
+
+    fn assert_malformed(source: &str) {
+        assert!(
+            matches!(ScopeExpression::parse(source), Err(ScopeError::MalformedExpression { .. })),
+            "{source:?} must be refused as a malformed expression"
         );
     }
 
     #[test]
-    fn brackets_override_precedence() {
+    fn a_single_scope_is_one_alternative() {
+        assert_eq!(parse("/Madrid/Gardens"), expression(vec![scope("/Madrid/Gardens")]));
+    }
+
+    #[test]
+    fn a_conjunction_is_a_group_of_scopes() {
+        assert_eq!(parse("(/A;/B)"), expression(vec![conjunction(&["/A", "/B"])]));
+        assert_eq!(parse("(/A)"), expression(vec![conjunction(&["/A"])]));
+    }
+
+    #[test]
+    fn a_disjunction_lists_its_alternatives() {
         assert_eq!(
-            parse("/A;(/B|/C)"),
-            ScopeExpression::And(
-                Box::new(parse("/A")),
-                Box::new(ScopeExpression::Or(Box::new(parse("/B")), Box::new(parse("/C")))),
-            )
+            parse("(/A;/B)|/C|(/D;/E;/F)"),
+            expression(vec![conjunction(&["/A", "/B"]), scope("/C"), conjunction(&["/D", "/E", "/F"])])
         );
+    }
+
+    #[test]
+    fn a_conjunction_outside_parentheses_is_refused() {
+        // Clause 4.19 has no bare conjunction. A broker that holds to the grammar refuses one, and
+        // one that does not decides for itself whether `/A;/B|/C` groups to the left or the right.
+        for source in ["/A;/B", "/A;/B|/C", "/A|/B;/C", "(/A;/B);/C", "/A;(/B;/C)"] {
+            assert_malformed(source);
+        }
+    }
+
+    #[test]
+    fn a_disjunction_inside_a_group_is_refused() {
+        for source in ["(/A|/B)", "(/A,/B)", "(/A|/B);/C", "(/A;/B|/C)", "(/A;/B,/C)"] {
+            assert_malformed(source);
+        }
+    }
+
+    #[test]
+    fn a_group_inside_a_group_is_refused() {
+        for source in ["((/A))", "((/A;/B))", "(/A;(/B;/C))", "/A|((/B))"] {
+            assert_malformed(source);
+        }
+    }
+
+    #[test]
+    fn a_scope_ending_in_a_hash_may_stand_in_a_group() {
+        assert_eq!(parse("(/Madrid/#;/Berlin/A)"), expression(vec![conjunction(&["/Madrid/#", "/Berlin/A"])]));
     }
 
     #[test]
@@ -335,12 +454,23 @@ mod tests {
         // Splitting on `[',', ';']` and re-joining with `,` would turn "in both of these scopes" into
         // "in either of them", broadening the caller's own filter and returning entities they had not
         // asked for.
-        assert_eq!(narrowed("/Madrid/Gardens;/Madrid/Parks", &["/Madrid/#"]), "/Madrid/Gardens;/Madrid/Parks");
+        assert_eq!(narrowed("(/Madrid/Gardens;/Madrid/Parks)", &["/Madrid/#"]), "(/Madrid/Gardens;/Madrid/Parks)");
     }
 
     #[test]
     fn rendering_round_trips_through_parsing() {
-        for source in ["/A", "/A;/B", "/A|/B", "/A;/B|/C", "/A;(/B|/C)", "/Madrid/+/Parterre1", "/Madrid/#"] {
+        for source in [
+            "/A",
+            "(/A)",
+            "(/A;/B)",
+            "/A|/B",
+            "(/A;/B)|/C",
+            "/C|(/A;/B)|(/D)",
+            "/Madrid/+/Parterre1",
+            "/Madrid/#",
+            "/#",
+            "(/Madrid/#;/Berlin/A)",
+        ] {
             assert_eq!(parse(source).to_string(), source, "{source} should render as it was written");
         }
     }
@@ -348,18 +478,53 @@ mod tests {
     #[test]
     fn a_malformed_expression_is_refused_rather_than_half_read() {
         // An expression Libra half-reads is one the broker reads whole.
-        for source in ["", "/A;", "(/A", "/A|", "/A /B", "/A)", "Madrid", "/A//B", "/A/#/B"] {
-            assert!(ScopeExpression::parse(source).is_err(), "{source:?} must not parse");
+        for source in ["", "()", "(/A", "(/A;", "(/A;)", "(;/A)", "/A|", "/A /B", "/A)", "(/A))", "(/A)/B", "(/A)(/B)"] {
+            assert_malformed(source);
+        }
+        for source in ["Madrid", "/A//B", "/A/#/B", "(/A;Madrid)"] {
+            assert!(
+                matches!(ScopeExpression::parse(source), Err(ScopeError::MalformedScope { .. })),
+                "{source:?} must be refused as a malformed scope"
+            );
         }
     }
 
     #[test]
-    fn a_leaf_inside_the_restriction_is_kept_as_written() {
+    fn deep_brackets_are_refused_rather_than_overflowing_the_stack() {
+        // Nothing nests, so the parser stops at the second bracket whatever follows it.
+        let nested = format!("{}/Madrid/A{}", "(".repeat(100_000), ")".repeat(100_000));
+
+        assert!(matches!(
+            ScopeExpression::parse(&nested),
+            Err(ScopeError::MalformedExpression { offset: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn a_long_expression_is_refused_past_the_bound() {
+        assert!(ScopeExpression::parse(&vec!["/A"; MAX_SCOPES].join("|")).is_ok(), "the bound itself is allowed");
+        assert_malformed(&vec!["/A"; MAX_SCOPES + 1].join("|"));
+        assert_malformed(&vec!["/A"; 100_000].join("|"));
+        assert_malformed(&format!("({})", vec!["/A"; 100_000].join(";")));
+        assert_malformed(&vec!["(/A;/B)"; MAX_SCOPES].join(","));
+    }
+
+    #[test]
+    fn a_long_expression_is_narrowed_and_written_back_whole() {
+        // As a tree, the same expression was a chain as deep as it was long. As a list, narrowing
+        // it, writing it and dropping it take the same stack at any length.
+        let source = vec!["/Madrid/A"; MAX_SCOPES].join("|");
+
+        assert_eq!(narrowed(&source, &["/Madrid/#"]), source);
+    }
+
+    #[test]
+    fn a_scope_inside_the_restriction_is_kept_as_written() {
         assert_eq!(narrowed("/Madrid/Gardens/ParqueNorte", &["/Madrid/#"]), "/Madrid/Gardens/ParqueNorte");
     }
 
     #[test]
-    fn a_leaf_broader_than_the_restriction_becomes_the_overlap() {
+    fn a_scope_broader_than_the_restriction_becomes_the_overlap() {
         assert_eq!(
             narrowed("/Madrid/#", &["/Madrid/Gardens/#", "/Madrid/Parks/#"]),
             "/Madrid/Gardens/#|/Madrid/Parks/#"
@@ -367,44 +532,71 @@ mod tests {
     }
 
     #[test]
-    fn narrowing_a_leaf_of_a_conjunction_brackets_the_result() {
-        // Without the brackets `(/A|/B);/X` would render as `/A|/B;/X`, which parses as
-        // `/A | (/B;/X)`, a strictly broader filter than the one the caller wrote.
-        let output = narrowed("/Madrid/#;/Madrid/Gardens", &["/Madrid/Gardens", "/Madrid/Parks"]);
+    fn narrowing_a_scope_of_a_conjunction_distributes_the_conjunction() {
+        // Written as `(/Madrid/Gardens/#|/Madrid/Parks/#);/Madrid/Gardens/Retiro`, the narrowed
+        // filter would hold a disjunction inside a group, which the grammar has no place for.
+        let output = narrowed("(/Madrid/#;/Madrid/Gardens/Retiro)", &["/Madrid/Gardens/#", "/Madrid/Parks/#"]);
 
-        assert_eq!(output, "(/Madrid/Gardens|/Madrid/Parks);/Madrid/Gardens");
+        assert_eq!(output, "(/Madrid/Gardens/#;/Madrid/Gardens/Retiro)|(/Madrid/Parks/#;/Madrid/Gardens/Retiro)");
         assert_eq!(parse(&output).to_string(), output, "the narrowed expression must parse back to itself");
     }
 
     #[test]
-    fn a_leaf_that_overlaps_nothing_is_refused() {
-        let refused = parse("/Barcelona/Port").narrow(&patterns(&["/Madrid/#"]));
+    fn two_narrowed_scopes_of_a_conjunction_multiply() {
+        assert_eq!(
+            narrowed("(/Madrid/#;/Berlin/#)", &["/Madrid/A", "/Madrid/B", "/Berlin/C", "/Berlin/D"]),
+            "(/Madrid/A;/Berlin/C)|(/Madrid/A;/Berlin/D)|(/Madrid/B;/Berlin/C)|(/Madrid/B;/Berlin/D)"
+        );
+    }
+
+    #[test]
+    fn a_conjunction_that_distributes_past_the_bound_is_refused() {
+        // Six scopes narrowing to two patterns each make 64 conjunctions; a seventh makes 128.
+        let allowed = patterns(&["/X/A", "/X/B"]);
+        let within = format!("({})", ["/X/#"; 6].join(";"));
+        let past = format!("({})", ["/X/#"; 7].join(";"));
 
         assert_eq!(
-            refused,
-            Err(ScopeError::ScopeDenied {
-                scope: ScopePattern::new("/Barcelona/Port").unwrap()
+            parse(&within).narrow(&allowed).map(|narrowed| narrowed.alternatives.len()),
+            Ok(MAX_DISTRIBUTED_CONJUNCTIONS)
+        );
+        assert_eq!(
+            parse(&past).narrow(&allowed),
+            Err(ScopeError::ConjunctionTooBroad {
+                limit: MAX_DISTRIBUTED_CONJUNCTIONS
             })
         );
     }
 
     #[test]
-    fn a_disjunction_keeps_the_side_the_restriction_covers() {
+    fn a_scope_that_overlaps_nothing_is_refused() {
+        let refused = parse("/Barcelona/Port").narrow(&patterns(&["/Madrid/#"]));
+
+        assert_eq!(
+            refused,
+            Err(ScopeError::ScopeDenied {
+                scope: pattern("/Barcelona/Port")
+            })
+        );
+    }
+
+    #[test]
+    fn a_disjunction_keeps_the_alternatives_the_restriction_covers() {
         assert_eq!(narrowed("/Madrid/#|/Berlin/#", &["/Madrid/#"]), "/Madrid/#");
         assert_eq!(narrowed("/Berlin/B|/Madrid/A|/Paris", &["/Madrid/#"]), "/Madrid/A");
         assert_eq!(narrowed("(/Madrid/A;/Berlin/B)|/Madrid/C", &["/Madrid/#"]), "/Madrid/C");
     }
 
     #[test]
-    fn a_conjunction_with_a_denied_side_is_refused_naming_it() {
+    fn a_conjunction_with_a_denied_scope_is_refused_naming_it() {
         assert_eq!(
-            parse("/Madrid/#;/Berlin/#").narrow(&patterns(&["/Madrid/#"])),
+            parse("(/Madrid/#;/Berlin/#)").narrow(&patterns(&["/Madrid/#"])),
             Err(ScopeError::ScopeDenied { scope: pattern("/Berlin/#") })
         );
         assert_eq!(
-            parse("/Paris|/Madrid/A;/Berlin").narrow(&patterns(&["/Madrid/#"])),
+            parse("/Paris|(/Madrid/A;/Berlin)").narrow(&patterns(&["/Madrid/#"])),
             Err(ScopeError::ScopeDenied { scope: pattern("/Paris") }),
-            "the first denied leaf is named"
+            "the first denied scope is named"
         );
     }
 
@@ -424,7 +616,7 @@ mod tests {
 
     #[test]
     fn every_scope_in_the_expression_is_reachable() {
-        assert_eq!(parse("/A;(/B|/C)").scopes(), vec![&pattern("/A"), &pattern("/B"), &pattern("/C")]);
+        assert_eq!(parse("/A|(/B;/C)").scopes(), vec![&pattern("/A"), &pattern("/B"), &pattern("/C")]);
     }
 
     #[test]
@@ -434,19 +626,7 @@ mod tests {
         assert_eq!(parse("/Madrid/A,/#"), parse("/Madrid/A|/#"));
         assert_eq!(parse("/Madrid/A,/#").scopes(), vec![&pattern("/Madrid/A"), &pattern("/#")]);
         assert_eq!(parse("/A,/B|/C"), parse("/A|/B|/C"));
-    }
-
-    #[test]
-    fn a_comma_binds_as_loosely_as_a_bar() {
-        assert_eq!(
-            parse("/A;/B,/C"),
-            ScopeExpression::Or(
-                Box::new(ScopeExpression::And(Box::new(parse("/A")), Box::new(parse("/B")))),
-                Box::new(parse("/C")),
-            )
-        );
         assert_eq!(parse("(/A;/B),/C"), parse("(/A;/B)|/C"));
-        assert_eq!(parse("/A;(/B,/C)"), parse("/A;(/B|/C)"));
     }
 
     #[test]
@@ -458,6 +638,7 @@ mod tests {
             ("/A,/B|/C", "/A|/B|/C"),
             ("/A|/B,/C", "/A|/B|/C"),
             ("/Madrid/+,/Berlin/#", "/Madrid/+|/Berlin/#"),
+            ("(/A;/B),(/C;/D)", "(/A;/B)|(/C;/D)"),
         ] {
             assert_eq!(parse(source).to_string(), rendered, "{source}");
             assert_eq!(parse(rendered), parse(source), "{rendered} must read back as {source}");
@@ -511,7 +692,7 @@ mod tests {
 
     #[test]
     fn a_scope_q_holding_a_control_character_is_refused_without_repeating_it_raw() {
-        for forged in ["/\u{0}/#", "/Madrid\u{1b}[2J", "/Madrid|/Ba\u{7f}rcelona"] {
+        for forged in ["/\u{0}/#", "/Madrid\u{1b}[2J", "/Madrid|/Ba\u{7f}rcelona", "(/Madrid;/\u{1b}[2J)"] {
             let refused = ScopeExpression::parse(forged).unwrap_err().to_string();
 
             assert!(!refused.chars().any(char::is_control), "{forged:?}: {refused:?}");

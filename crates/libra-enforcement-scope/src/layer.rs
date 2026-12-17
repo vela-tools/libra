@@ -825,6 +825,27 @@ mod tests {
             "http://127.0.0.1:1",
             request(
                 Method::GET,
+                "/ngsi-ld/v1/entities?scopeQ=%28%2FMadrid%2FGardens%3B%2FMadrid%2FParks%29",
+                Some(decision(restriction(&["/Madrid/#"], MemberOnWrite::Required))),
+                "",
+            ),
+            &seen,
+        )
+        .await;
+
+        assert_eq!(seen.scope_filter().as_deref(), Some("(/Madrid/Gardens;/Madrid/Parks)"));
+    }
+
+    #[tokio::test]
+    async fn a_conjunction_outside_parentheses_is_refused_before_anything_is_forwarded() {
+        // Clause 4.19 has no bare conjunction: a broker that holds to the grammar refuses one, and one
+        // that does not decides for itself how it binds against a disjunction.
+        let seen = Seen::default();
+
+        let response = run(
+            "http://127.0.0.1:1",
+            request(
+                Method::GET,
                 "/ngsi-ld/v1/entities?scopeQ=%2FMadrid%2FGardens%3B%2FMadrid%2FParks",
                 Some(decision(restriction(&["/Madrid/#"], MemberOnWrite::Required))),
                 "",
@@ -833,7 +854,29 @@ mod tests {
         )
         .await;
 
-        assert_eq!(seen.scope_filter().as_deref(), Some("/Madrid/Gardens;/Madrid/Parks"));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(seen.uri(), None);
+    }
+
+    #[tokio::test]
+    async fn a_deeply_bracketed_filter_is_refused_rather_than_overflowing_the_stack() {
+        // Twenty thousand brackets overflowed the worker's stack and aborted the process while the
+        // scopeQ was being read, before any broker was asked.
+        let seen = Seen::default();
+        let depth = 20_000;
+        let uri = format!(
+            "/ngsi-ld/v1/entities?type=Garden&scopeQ={}%2FMadrid%2FA{}",
+            "(".repeat(depth),
+            ")".repeat(depth)
+        );
+        let request = request(Method::GET, &uri, Some(decision(restriction(&["/Madrid/#"], MemberOnWrite::Required))), "");
+
+        assert_eq!(request.uri().to_string(), uri, "the request under test must carry the whole filter");
+
+        let response = run("http://127.0.0.1:1", request, &seen).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(seen.uri(), None);
     }
 
     #[tokio::test]
@@ -864,7 +907,7 @@ mod tests {
             "http://127.0.0.1:1",
             request(
                 Method::GET,
-                "/ngsi-ld/v1/entities?scopeQ=%2FMadrid%2F%23%3B%2FBerlin%2F%23",
+                "/ngsi-ld/v1/entities?scopeQ=%28%2FMadrid%2F%23%3B%2FBerlin%2F%23%29",
                 Some(decision(restriction(&["/Madrid/#"], MemberOnWrite::Required))),
                 "",
             ),
