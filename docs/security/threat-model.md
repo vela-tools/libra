@@ -59,14 +59,14 @@ The last one is out of scope. It is defended by keeping the broker off a reachab
 
 These are security properties. A defect in any of them is a vulnerability, not a bug:
 
-- An unresolvable, non-allow-listed, or timed-out `@context` fails the request. It never degrades to "match nothing", which would turn a fetch failure into a bypass.
-- A policy whose terms cannot be expanded to IRIs is a load error, not a skipped policy.
-- A policy key or a configuration section nothing reads is a startup error, naming it. A gateway that silently ignored a restriction would allow what the policy meant to withhold.
-- A response that cannot be filtered is withheld, not forwarded.
-- A request naming a resource Libra cannot classify is refused.
-- A request that mixes the two context channels, or carries two credentials, or two tenants, is refused rather than resolved.
-- Evaluation denies on a tie, with a deterministic order, so a decision never depends on the order a directory was read in.
-- Startup is all-or-nothing: keys, contexts, policies, configuration sections, and the key store lease are all settled before the first request, and a second instance on the same key store does not start.
+- **Unresolvable contexts.** An unresolvable, non-allow-listed, or timed-out `@context` fails the request. It never degrades to "match nothing", which would turn a fetch failure into a bypass.
+- **Unexpandable policies.** A policy whose terms cannot be expanded to IRIs is a load error, not a skipped policy.
+- **Unread settings.** A policy key or a configuration section nothing reads is a startup error, naming it. A gateway that silently ignored a restriction would allow what the policy meant to withhold.
+- **Unfilterable responses.** A response that cannot be filtered is withheld, not forwarded.
+- **Unclassifiable resources.** A request naming a resource Libra cannot classify is refused.
+- **Ambiguous requests.** A request that mixes the two context channels, or carries two credentials, or two tenants, is refused rather than resolved.
+- **Ties.** Evaluation denies on a tie, with a deterministic order, so a decision never depends on the order a directory was read in.
+- **All-or-nothing startup.** Keys, contexts, policies, configuration sections, and the key store lease are all settled before the first request, and a second instance on the same key store does not start.
 
 ## What is not defended
 
