@@ -313,7 +313,10 @@ pub fn render(records: &[Record]) -> String {
     let titles: Vec<String> = brokers
         .iter()
         .map(|broker| {
-            let version = records.iter().find(|record| record.broker == *broker).map_or("", |record| record.version.as_str());
+            let version = records
+                .iter()
+                .find(|record| record.broker == *broker)
+                .map_or("", |record| record.version.as_str());
             if version.is_empty() {
                 broker.title().to_owned()
             } else {

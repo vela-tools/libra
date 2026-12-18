@@ -116,7 +116,12 @@ impl Endpoints {
         });
         let version = env::var(VERSION).unwrap_or_default().trim().to_owned();
 
-        Some(Self { broker, kind, version, report: None })
+        Some(Self {
+            broker,
+            kind,
+            version,
+            report: None,
+        })
     }
 
     /// The same stack, reporting for the test `marker` is declared in, under `group`.
