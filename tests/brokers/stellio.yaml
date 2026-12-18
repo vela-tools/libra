@@ -90,8 +90,10 @@ services:
       POSTGRES_MULTIPLE_EXTENSIONS: postgis,timescaledb,pgcrypto
       ACCEPT_TIMESCALE_TUNING: "TRUE"
       # Each service keeps a connection pool for every tenant, and with the tenants above the default
-      # limit of 100 connections stops a service at startup with "too many clients already".
-      EXTRA_CONF: max_connections = 1000
+      # limit of 100 connections a service fails mid-suite with "too many clients already". The bump
+      # must go through timescaledb-tune, not EXTRA_CONF: the tuning it generates is included after
+      # extra.conf (where EXTRA_CONF lands) and otherwise resets max_connections to its own 100.
+      TIMESCALE_TUNING_PARAMS: "-max-conns=1000"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h localhost -U stellio"]
       interval: 5s
