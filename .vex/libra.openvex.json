@@ -3,8 +3,8 @@
   "@id": "https://github.com/vela-tools/libra/blob/main/.vex/libra.openvex.json",
   "author": "Libra",
   "timestamp": "2026-12-03T08:25:50Z",
-  "last_updated": "2026-12-03T08:33:26Z",
-  "version": 2,
+  "last_updated": "2026-12-18T13:34:04Z",
+  "version": 3,
   "statements": [
     {
       "vulnerability": {
@@ -93,7 +93,7 @@
           "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/chrono@0.4.45"
+              "@id": "pkg:cargo/chrono@0.4.46"
             }
           ]
         },
@@ -101,14 +101,14 @@
           "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/chrono@0.4.45"
+              "@id": "pkg:cargo/chrono@0.4.46"
             }
           ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "chrono 0.4.45 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists."
+      "impact_statement": "chrono 0.4.46 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists."
     }
   ]
 }
