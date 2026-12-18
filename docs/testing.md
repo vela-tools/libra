@@ -15,11 +15,11 @@ It runs against four brokers. Each has a stack in `tests/brokers`, pinned by ima
 | Orion-LD 1.14.0 | `tests/brokers/orion-ld.yaml` | `http://localhost:1026` |
 | Andromeda 1.1.1 | `tests/brokers/andromeda.yaml` | `http://localhost:1056` |
 
-One run of the suite is against one broker. Bring its stack up, name it with `LIBRA_INTEGRATION_BROKER`, and say which broker it is with `LIBRA_INTEGRATION_BROKER_KIND`, which takes the stack's name: `scorpio`, `stellio`, `orion-ld` or `andromeda`.
+One run of the suite is against one broker. Bring its stack up, name it with `LIBRA_INTEGRATION_BROKER`, and say which broker it is with `LIBRA_INTEGRATION_BROKER_KIND`, which takes the stack's name: `scorpio`, `stellio`, `orion-ld` or `andromeda`. Say which version of that broker it is with `LIBRA_INTEGRATION_BROKER_VERSION`, so the support matrix names the version each status was observed on; a run that leaves it unset still runs, with the version left blank in the matrix.
 
 ```sh
 docker compose --file tests/brokers/scorpio.yaml up --detach --wait
-LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio cargo test --test integration
+LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio LIBRA_INTEGRATION_BROKER_VERSION=6.0.1 cargo test --test integration
 ```
 
 To test several brokers in parallel, bring up each stack and start one run per broker, each with its own two variables. A named broker whose kind is missing or unknown is a failure, because a test whose expectation depends on the broker would otherwise hold one broker to another's answers.
@@ -49,10 +49,10 @@ A run against one broker says more than which tests passed. Each test that runs 
 
 A test that passes without recording anything is supported, and a test that fails is failing, whatever it recorded before. Every other status is recorded by the test, together with the reason, where it names that broker's answer. Only a failing test fails the run.
 
-Each run writes its tests' statuses to the file `LIBRA_SUPPORT_REPORT` names, which a run replaces rather than adds to. The `support-matrix` tool sets the reports of several runs side by side. It writes a table of groups to read at a glance, with each group's tests and the reasons they recorded below it:
+Each run writes its tests' statuses, and the broker's version, to the file `LIBRA_SUPPORT_REPORT` names, which a run replaces rather than adds to. The `support-matrix` tool sets the reports of several runs side by side. It writes a table of groups to read at a glance, with each group's tests and the reasons they recorded below it, and names each broker's version in its column heading:
 
 ```sh
-LIBRA_SUPPORT_REPORT=support/scorpio.jsonl LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio cargo test --test integration
+LIBRA_SUPPORT_REPORT=support/scorpio.jsonl LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio LIBRA_INTEGRATION_BROKER_VERSION=6.0.1 cargo test --test integration
 cargo run -p libra-test-harness --bin support-matrix -- support/*.jsonl > support-matrix.md
 ```
 

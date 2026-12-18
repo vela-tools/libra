@@ -38,21 +38,28 @@ jobs:
       matrix:
         include:
           - broker: scorpio
+            version: 6.0.1
             url: http://localhost:9090
             blocking: true
           - broker: stellio
+            version: 2.39.1
             url: http://localhost:8080
             blocking: false
           - broker: orion-ld
+            version: 1.14.0
             url: http://localhost:1026
             blocking: false
           - broker: andromeda
+            version: 1.1.1
             url: http://localhost:1056
             blocking: false
     continue-on-error: ${{ !matrix.blocking }}
     env:
       LIBRA_INTEGRATION_BROKER: ${{ matrix.url }}
       LIBRA_INTEGRATION_BROKER_KIND: ${{ matrix.broker }}
+      # The version each status is observed on, named in the support matrix. Pinned by digest in
+      # the stack; this is the human label of that digest.
+      LIBRA_INTEGRATION_BROKER_VERSION: ${{ matrix.version }}
       LIBRA_PARITY_BROKER: ${{ matrix.url }}
       # Where the suite writes each test's status against this broker, for the support matrix.
       LIBRA_SUPPORT_REPORT: ${{ github.workspace }}/support/${{ matrix.broker }}.jsonl
