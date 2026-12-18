@@ -122,6 +122,9 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub broker: BrokerKind,
+    /// The broker's version, as its stack pins it. Empty when the run did not name one; an older
+    /// report that predates versions reads back with it empty too.
+    pub version: String,
     /// The group the test belongs to in the matrix, such as `Entity maps`.
     pub group: String,
     /// The test's path within its suite, such as `leak_surfaces::routes::an_unrestricted_caller_forwards_entity_maps`.
@@ -143,6 +146,7 @@ impl Record {
 
         json!({
             "broker": self.broker.name(),
+            "version": self.version,
             "group": self.group,
             "test": self.test,
             "status": self.status.name(),
@@ -178,6 +182,7 @@ impl Record {
 
         Ok(Self {
             broker: BrokerKind::from_name(broker).ok_or_else(|| format!("unknown broker `{broker}`"))?,
+            version: value.get("version").and_then(Value::as_str).unwrap_or_default().to_owned(),
             group: text("group")?.to_owned(),
             test: text("test")?.to_owned(),
             status: Status::from_name(status).ok_or_else(|| format!("unknown status `{status}`"))?,
@@ -215,12 +220,13 @@ impl Report {
     }
 
     /// The test's record: failing if it failed, else the worst status it noted, else supported.
-    pub(crate) fn finish(&self, broker: BrokerKind, failed: bool) -> Record {
+    pub(crate) fn finish(&self, broker: BrokerKind, version: String, failed: bool) -> Record {
         let notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let worst = notes.iter().map(|note| note.status).max().unwrap_or(Status::Supported);
 
         Record {
             broker,
+            version,
             group: self.group.to_owned(),
             test: self.test.clone(),
             status: if failed { Status::Failing } else { worst },
@@ -302,13 +308,27 @@ pub fn render(records: &[Record]) -> String {
         groups.entry(&record.group).or_default().entry(&record.test).or_default().insert(column, record);
     }
 
+    // A column's title carries the broker's version, so a published status says which version it is
+    // of. Records of one broker in one run share it; the first is taken.
+    let titles: Vec<String> = brokers
+        .iter()
+        .map(|broker| {
+            let version = records.iter().find(|record| record.broker == *broker).map_or("", |record| record.version.as_str());
+            if version.is_empty() {
+                broker.title().to_owned()
+            } else {
+                format!("{} {}", broker.title(), escape(version))
+            }
+        })
+        .collect();
+
     let mut out = String::from("## Broker support\n\n");
     let header = |out: &mut String, first: &str| {
         let _ = write!(out, "| {first} |");
-        for broker in &brokers {
-            let _ = write!(out, " {} |", broker.title());
+        for title in &titles {
+            let _ = write!(out, " {title} |");
         }
-        let _ = writeln!(out, "\n| --- |{}", " --- |".repeat(brokers.len()));
+        let _ = writeln!(out, "\n| --- |{}", " --- |".repeat(titles.len()));
     };
 
     header(&mut out, "Group");
@@ -415,6 +435,7 @@ mod tests {
     fn record(broker: BrokerKind, group: &str, test: &str, status: Status, notes: &[(Status, &str)]) -> Record {
         Record {
             broker,
+            version: String::new(),
             group: group.to_owned(),
             test: test.to_owned(),
             status,
@@ -430,15 +451,23 @@ mod tests {
 
     #[test]
     fn a_record_reads_back_as_it_was_written() {
-        let written = record(
+        let mut written = record(
             BrokerKind::OrionLd,
             "Entity maps",
             "routes::a_test",
             Status::Unsupported,
             &[(Status::Unsupported, "no \"query\" | route")],
         );
+        written.version = "1.14.0".to_owned();
 
         assert_eq!(Record::from_json(&written.to_json()), Ok(written));
+    }
+
+    #[test]
+    fn a_report_without_a_version_reads_back_with_it_empty() {
+        let line = r#"{"broker":"scorpio","group":"g","test":"t","status":"supported","notes":[]}"#;
+
+        assert_eq!(Record::from_json(line).map(|record| record.version), Ok(String::new()));
     }
 
     #[test]
@@ -461,15 +490,15 @@ mod tests {
         let report = Report::new("Entity maps", "routes::a_test".to_owned());
         report.note(Status::Unsupported, "no route");
 
-        assert_eq!(report.finish(BrokerKind::Stellio, true).status, Status::Failing);
-        assert_eq!(report.finish(BrokerKind::Stellio, false).status, Status::Unsupported);
+        assert_eq!(report.finish(BrokerKind::Stellio, String::new(), true).status, Status::Failing);
+        assert_eq!(report.finish(BrokerKind::Stellio, String::new(), false).status, Status::Unsupported);
     }
 
     #[test]
     fn a_test_that_noted_nothing_is_supported() {
         let report = Report::new("Entity maps", "routes::a_test".to_owned());
 
-        assert_eq!(report.finish(BrokerKind::Scorpio, false).status, Status::Supported);
+        assert_eq!(report.finish(BrokerKind::Scorpio, String::new(), false).status, Status::Supported);
     }
 
     #[test]
@@ -478,7 +507,7 @@ mod tests {
         report.note(Status::Deviates, "no inlining");
         report.note(Status::Deviates, "no inlining");
 
-        assert_eq!(report.finish(BrokerKind::OrionLd, false).notes.len(), 1);
+        assert_eq!(report.finish(BrokerKind::OrionLd, String::new(), false).notes.len(), 1);
     }
 
     #[test]
@@ -487,7 +516,7 @@ mod tests {
         report.note(Status::Unsupported, "no route");
         report.note(Status::WorkedAround, "a quirk");
 
-        assert_eq!(report.finish(BrokerKind::Scorpio, false).status, Status::Unsupported);
+        assert_eq!(report.finish(BrokerKind::Scorpio, String::new(), false).status, Status::Unsupported);
     }
 
     #[test]
@@ -525,6 +554,18 @@ mod tests {
         assert!(matrix.contains("<summary>Entity maps: 2 tests</summary>"), "{matrix}");
         assert!(matrix.contains("| `routes::forwards` | ➖ served at /entityMap | ✅ |"), "{matrix}");
         assert!(matrix.contains("| `routes::refused` | ❌ deviates: 200, not 201 | — |"), "{matrix}");
+    }
+
+    #[test]
+    fn a_column_names_the_broker_version_when_the_run_gave_one() {
+        let mut scorpio = record(BrokerKind::Scorpio, "Tenants", "tenants::isolated", Status::Supported, &[]);
+        scorpio.version = "6.0.1".to_owned();
+        // Andromeda's record names no version, so its column is the plain title.
+        let andromeda = record(BrokerKind::Andromeda, "Tenants", "tenants::isolated", Status::Supported, &[]);
+
+        let matrix = render(&[scorpio, andromeda]);
+
+        assert!(matrix.contains("| Group | Scorpio 6.0.1 | Andromeda |"), "{matrix}");
     }
 
     #[test]

@@ -27,6 +27,10 @@ const BROKER: &str = "LIBRA_INTEGRATION_BROKER";
 /// The variable that says which broker that address is.
 const KIND: &str = "LIBRA_INTEGRATION_BROKER_KIND";
 
+/// The variable that says which version of that broker it is, for the support matrix. A status is
+/// tied to the version it was observed on, so the matrix names it; the stack pins it by digest.
+const VERSION: &str = "LIBRA_INTEGRATION_BROKER_VERSION";
+
 /// The brokers the suite runs against, each from its stack in `tests/brokers`.
 ///
 /// The brokers differ where the specification leaves them room, and in where they depart from it.
@@ -86,6 +90,9 @@ pub struct Endpoints {
     pub broker: Url,
     /// Which broker that is.
     pub kind: BrokerKind,
+    /// The broker's version, as its stack pins it, for the support matrix. Empty when the run did
+    /// not name one.
+    version: String,
     /// What the test running on this stack has found, written to the run's report when the stack
     /// is dropped. `None` until [`Endpoints::reporting`] names the test.
     report: Option<Report>,
@@ -107,8 +114,9 @@ impl Endpoints {
             let names: Vec<&str> = BrokerKind::ALL.into_iter().map(BrokerKind::name).collect();
             panic!("{KIND} must say which broker {BROKER} is, one of {}: it is {kind:?}", names.join(", "))
         });
+        let version = env::var(VERSION).unwrap_or_default().trim().to_owned();
 
-        Some(Self { broker, kind, report: None })
+        Some(Self { broker, kind, version, report: None })
     }
 
     /// The same stack, reporting for the test `marker` is declared in, under `group`.
@@ -204,7 +212,7 @@ impl Drop for Endpoints {
             return;
         };
         let failed = thread::panicking();
-        if let Err(error) = support::write(&report.finish(self.kind, failed)) {
+        if let Err(error) = support::write(&report.finish(self.kind, self.version.clone(), failed)) {
             // A second panic while the test unwinds would abort the whole run, so a failing test
             // only says that its status was lost.
             if failed {
@@ -249,6 +257,7 @@ mod tests {
         Endpoints {
             broker: Url::parse("http://broker.test:9090").expect("the test address is a URL"),
             kind,
+            version: String::new(),
             report: None,
         }
     }
