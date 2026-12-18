@@ -24,7 +24,7 @@ use libra_ngsi_ld_registration::{
     registration::{Visibility, carries_information, for_each_registration},
 };
 use libra_policy_model::entity_type::CompiledTypeRestriction;
-use libra_response_json::{error::RewriteError, rewrite::rewrite};
+use libra_response_json::{error::RewriteError, results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
 
 /// What a registration body is expected to be, phrased for the caller.
@@ -135,7 +135,9 @@ fn check_coverage(coverage: &Coverage, restriction: &CompiledTypeRestriction, co
 ///
 /// A retrieval (NGSI-LD 5.10.1) whose registration is withheld is answered with a 404 of Libra's
 /// own, and so is the broker's 404 for one it does not hold: the broker's body and headers differ
-/// from Libra's, so passing them on would tell a hidden registration from an absent one.
+/// from Libra's, so passing them on would tell a hidden registration from an absent one. The
+/// broker's count of a listing is removed, because it counts the withheld registrations too, and
+/// the number withheld is recorded on the answer for the paging above.
 ///
 /// # Errors
 ///
@@ -143,7 +145,7 @@ fn check_coverage(coverage: &Coverage, restriction: &CompiledTypeRestriction, co
 /// not hold it, and [`TypeError::Unfilterable`] when the body cannot be read or a listing is
 /// answered with one registration the restriction withholds.
 pub async fn filter_response(
-    response: Response,
+    mut response: Response,
     resource: &Resource,
     restriction: &CompiledTypeRestriction,
     context: &ResolvedContext,
@@ -153,14 +155,22 @@ pub async fn filter_response(
         return Err(withheld(resource));
     }
 
-    rewrite(response, max_body_bytes, |document, _media_type| {
-        filter_document(document, restriction, context)
+    withhold_count(response.headers_mut());
+    let mut results_withheld = 0;
+
+    let mut response = rewrite(response, max_body_bytes, |document, _media_type| {
+        results_withheld = filter_document(document, restriction, context)?;
+        Ok(())
     })
     .await
     .map_err(|error| match error {
         RewriteError::Unreadable(unreadable) => TypeError::Unfilterable { reason: unreadable.reason() },
         RewriteError::Edit(Withheld) => withheld(resource),
-    })
+    })?;
+
+    WithheldResults::record(response.extensions_mut(), results_withheld);
+
+    Ok(response)
 }
 
 /// The refusal for a registration answer the restriction withholds whole.
@@ -178,12 +188,21 @@ fn withheld(resource: &Resource) -> TypeError {
     TypeError::Withheld { id: id.clone() }
 }
 
-/// Withholds from one answer document the registrations the restriction does not cover in full.
-fn filter_document(document: &mut Value, restriction: &CompiledTypeRestriction, context: &ResolvedContext) -> Result<(), Withheld> {
-    let visibility = for_each_registration(document, |registration| Ok::<_, Withheld>(judge(registration, restriction, context)))?;
+/// Withholds from one answer document the registrations the restriction does not cover in full,
+/// and returns how many.
+fn filter_document(document: &mut Value, restriction: &CompiledTypeRestriction, context: &ResolvedContext) -> Result<usize, Withheld> {
+    let mut withheld = 0;
+    let visibility = for_each_registration(document, |registration| {
+        let visibility = judge(registration, restriction, context);
+        if visibility == Visibility::Withhold {
+            withheld += 1;
+        }
+
+        Ok::<_, Withheld>(visibility)
+    })?;
 
     match visibility {
-        Visibility::Show => Ok(()),
+        Visibility::Show => Ok(withheld),
         Visibility::Withhold => Err(Withheld),
     }
 }
@@ -247,7 +266,7 @@ mod tests {
     fn a_listing_keeps_only_registrations_of_allowed_types() {
         let mut document = json!([registering("Vehicle"), registering("Building"), attributes_only(), registering("Car")]);
 
-        assert_eq!(filter_document(&mut document, &vehicles(), &context()), Ok(()));
+        assert_eq!(filter_document(&mut document, &vehicles(), &context()), Ok(2));
         assert_eq!(document, json!([registering("Vehicle"), registering("Car")]));
     }
 
@@ -255,7 +274,7 @@ mod tests {
     fn a_retrieval_of_a_forbidden_registration_is_withheld() {
         assert_eq!(filter_document(&mut registering("Building"), &vehicles(), &context()), Err(Withheld));
         assert_eq!(filter_document(&mut attributes_only(), &vehicles(), &context()), Err(Withheld));
-        assert_eq!(filter_document(&mut registering("Vehicle"), &vehicles(), &context()), Ok(()));
+        assert_eq!(filter_document(&mut registering("Vehicle"), &vehicles(), &context()), Ok(0));
     }
 
     #[test]

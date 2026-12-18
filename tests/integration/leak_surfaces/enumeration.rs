@@ -5,13 +5,12 @@
 //! return through Libra: type and attribute dimensions are narrowed to the restriction, while scope
 //! remains documented residue.
 
-use crate::group;
+use crate::{divergence, group};
 use libra_test_harness::{
     broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::BrokerKind,
 };
 use reqwest::StatusCode;
 use serde_json::json;
@@ -260,8 +259,8 @@ allowed = ["Vehicle"]
 #[test]
 fn the_attributes_index_leaves_out_what_only_withheld_entities_of_an_allowed_type_hold() {
     let stack = require_stack!(group::TYPE_AND_ATTRIBUTE_LISTINGS);
-    if stack.kind == BrokerKind::OrionLd {
-        return stack.untested("refuses an entity of several types: 1.14.0 answers a type array with 400 Not a JSON String");
+    if divergence::refuses_several_types(&stack) {
+        return;
     }
     let tenant = stack.own_tenant("attrs-mixed");
     let elsewhere = stack.own_tenant("attrs-mixed-none");

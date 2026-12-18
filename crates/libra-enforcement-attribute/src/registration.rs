@@ -27,7 +27,7 @@ use libra_ngsi_ld_registration::{
     registration::{Visibility, for_each_registration},
 };
 use libra_policy_model::attribute::CompiledAttributeRestriction;
-use libra_response_json::{error::RewriteError, rewrite::rewrite};
+use libra_response_json::{error::RewriteError, results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
 
 /// A registration the answer to a retrieval withheld.
@@ -111,7 +111,9 @@ pub fn check_write(registration: &Object, restriction: &CompiledAttributeRestric
 /// A registration left registering nothing is withheld. A retrieval (NGSI-LD 5.10.1) whose
 /// registration is withheld is answered with a 404 of Libra's own, and so is the broker's 404 for
 /// one it does not hold: the broker's body and headers differ from Libra's, so passing them on
-/// would tell a hidden registration from an absent one.
+/// would tell a hidden registration from an absent one. The broker's count of a listing is removed,
+/// because it counts the withheld registrations too, and the number withheld is recorded on the
+/// answer for the paging above.
 ///
 /// # Errors
 ///
@@ -119,7 +121,7 @@ pub fn check_write(registration: &Object, restriction: &CompiledAttributeRestric
 /// does not hold it, and [`FilterError::Unfilterable`] when the body cannot be read or a listing is
 /// answered with one registration the restriction withholds.
 pub async fn filter_response(
-    response: Response,
+    mut response: Response,
     resource: &Resource,
     restriction: &CompiledAttributeRestriction,
     context: &ResolvedContext,
@@ -129,14 +131,22 @@ pub async fn filter_response(
         return Err(withheld(resource));
     }
 
-    rewrite(response, max_body_bytes, |document, _media_type| {
-        filter_document(document, restriction, context)
+    withhold_count(response.headers_mut());
+    let mut results_withheld = 0;
+
+    let mut response = rewrite(response, max_body_bytes, |document, _media_type| {
+        results_withheld = filter_document(document, restriction, context)?;
+        Ok(())
     })
     .await
     .map_err(|error| match error {
         RewriteError::Unreadable(unreadable) => FilterError::Unfilterable { reason: unreadable.reason() },
         RewriteError::Edit(Withheld) => withheld(resource),
-    })
+    })?;
+
+    WithheldResults::record(response.extensions_mut(), results_withheld);
+
+    Ok(response)
 }
 
 /// The refusal for a registration answer the restriction withholds whole.
@@ -154,12 +164,14 @@ fn withheld(resource: &Resource) -> FilterError {
     FilterError::Withheld { id: id.clone() }
 }
 
-/// Narrows the registrations of one answer document, or says the one it holds is withheld.
+/// Narrows the registrations of one answer document, and returns how many it withheld, or says the
+/// one it holds is withheld.
 ///
 /// A registration whose `information` cannot be read cannot be shown to name only allowed
 /// attributes, and is withheld. A name that does not expand under the request's context is removed.
-fn filter_document(document: &mut Value, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<(), Withheld> {
+fn filter_document(document: &mut Value, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<usize, Withheld> {
     let mut removed = 0;
+    let mut withheld = 0;
     let visibility = for_each_registration(document, |registration| {
         let visibility = match retain_names(registration, |name| document::allows(restriction, name.as_str(), context)) {
             Ok(retained) => {
@@ -168,14 +180,17 @@ fn filter_document(document: &mut Value, restriction: &CompiledAttributeRestrict
             }
             Err(_) => Visibility::Withhold,
         };
+        if visibility == Visibility::Withhold {
+            withheld += 1;
+        }
 
         Ok::<_, Withheld>(visibility)
     })?;
 
-    debug!(removed, "filtered attribute names out of the registrations");
+    debug!(removed, withheld, "filtered attribute names out of the registrations");
 
     match visibility {
-        Visibility::Show => Ok(()),
+        Visibility::Show => Ok(withheld),
         Visibility::Withhold => Err(Withheld),
     }
 }
@@ -220,7 +235,18 @@ mod tests {
 
         assert_eq!(
             filter_document(&mut document, &restricted(AttributeAction::Pick, &["speed"]), &context()),
-            Ok(())
+            Ok(0)
+        );
+        assert_eq!(document, json!([registration(&["speed"])]));
+    }
+
+    #[test]
+    fn a_listing_counts_the_registrations_it_withholds() {
+        let mut document = json!([registration(&["location"]), registration(&["speed", "location"]), registration(&["location"])]);
+
+        assert_eq!(
+            filter_document(&mut document, &restricted(AttributeAction::Omit, &["location"]), &context()),
+            Ok(2)
         );
         assert_eq!(document, json!([registration(&["speed"])]));
     }

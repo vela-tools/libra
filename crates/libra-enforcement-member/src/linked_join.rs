@@ -6,8 +6,11 @@
 //! notification never comes back, so anything linked in it is refused.
 
 use http::Extensions;
-use libra_linked_entity_layer::servable::{LinkedEntityError, LinkedFilterJudgement, requested, servable_join};
-use libra_ngsi_ld_operation::operation::{Mode, Operation};
+use libra_linked_entity_layer::servable::{JoinRefusal, LinkedEntityError, LinkedFilterJudgement, requested, servable_join};
+use libra_ngsi_ld_operation::{
+    operation::{Mode, Operation},
+    target::EntityTarget,
+};
 use libra_ngsi_ld_query::{entity_member::EntityMember, linked_entity::JoinMode};
 use thiserror::Error;
 
@@ -51,8 +54,8 @@ pub enum LinkedJoinError {
 /// # Errors
 ///
 /// Returns [`LinkedJoinError::ProjectionRemovesMember`] when a judged answer is projected without
-/// `member`, and [`LinkedJoinError::LinkedEntity`] when the join cannot be served or was not
-/// resolved above.
+/// `member`, and [`LinkedJoinError::LinkedEntity`] when the join cannot be served, a flat join on a
+/// query included, or was not resolved above.
 pub fn linked_join(extensions: &Extensions, operation: &Operation, member: EntityMember, answer: Answer) -> Result<Option<JoinMode>, LinkedJoinError> {
     let notifies = operation.resource.is_subscription() && operation.mode == Mode::Write;
 
@@ -69,6 +72,11 @@ pub fn linked_join(extensions: &Extensions, operation: &Operation, member: Entit
     };
 
     match answer {
+        // A query's results are withheld under the restriction, and a flat answer lists what each of
+        // them links to beside them. A read by identifier answers only when its entity is shown.
+        Answer::Judged if join.mode() == JoinMode::Flat && EntityTarget::of(operation).answers_with_entities() => {
+            Err(LinkedEntityError::Refused(JoinRefusal::FlatQuery).into())
+        }
         Answer::Judged => Ok(Some(join.mode())),
         Answer::Unjudged => Ok(None),
     }
@@ -79,6 +87,8 @@ mod tests {
     use super::*;
     use http::Method;
     use libra_ngsi_ld_query::parameters::QueryParameters;
+    use libra_ngsi_ld_representation::selection::ResponseRepresentation;
+    use libra_ngsi_ld_representation_layer::RequestRepresentation;
     use pretty_assertions::assert_eq;
 
     fn classify(method: &Method, path: &str) -> Operation {
@@ -114,6 +124,44 @@ mod tests {
                 .expect("the test query should resolve"),
         );
         extensions
+    }
+
+    /// Extensions as the layers above leave them for a request with `query`, answered in the
+    /// normalized representation.
+    fn judged(query: &str) -> Extensions {
+        let mut extensions = resolved(query);
+        extensions.insert(RequestRepresentation::Resolved(
+            ResponseRepresentation::parse(None, None, None).expect("the default representation should resolve"),
+        ));
+        extensions
+    }
+
+    #[test]
+    fn a_flat_join_is_refused_on_a_query_and_served_on_a_read_by_identifier() {
+        // A query's results may be withheld, and a flat answer lists what each of them links to.
+        for (method, path) in [(Method::GET, "/ngsi-ld/v1/entities"), (Method::POST, "/ngsi-ld/v1/entityOperations/query")] {
+            assert_eq!(
+                linked_join(&judged("join=flat&joinLevel=1"), &classify(&method, path), EntityMember::Type, Answer::Judged),
+                Err(LinkedJoinError::LinkedEntity(LinkedEntityError::Refused(JoinRefusal::FlatQuery))),
+                "{path}"
+            );
+            assert_eq!(
+                linked_join(&judged("join=inline&joinLevel=1"), &classify(&method, path), EntityMember::Type, Answer::Judged),
+                Ok(Some(JoinMode::Inline)),
+                "{path}"
+            );
+        }
+
+        // A read by identifier answers only when its entity is shown, linked entities and all.
+        assert_eq!(
+            linked_join(
+                &judged("join=flat&joinLevel=1"),
+                &classify(&Method::GET, "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1"),
+                EntityMember::Scope,
+                Answer::Judged
+            ),
+            Ok(Some(JoinMode::Flat))
+        );
     }
 
     #[test]

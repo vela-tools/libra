@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 libra-json-body.workspace = true
+libra-jsonld-context-layer.workspace = true
+libra-jsonld-term-expansion.workspace = true
 libra-ngsi-ld-operation.workspace = true
 libra-ngsi-ld-operation-layer.workspace = true
 libra-ngsi-ld-query.workspace = true

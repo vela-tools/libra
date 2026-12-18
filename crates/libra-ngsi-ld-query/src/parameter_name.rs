@@ -62,9 +62,15 @@ impl ParameterName {
     /// `details`, whether the type or attribute index answers in its detailed form (NGSI-LD clauses
     /// 6.25.3.1 and 6.27.3.1).
     pub const DETAILS: ParameterName = ParameterName::from_static("details");
+    /// `limit`, the most results one page of a query answers with (NGSI-LD clause 6.3.10).
+    pub const LIMIT: ParameterName = ParameterName::from_static("limit");
+    /// `offset`, where in a query's results its page starts (NGSI-LD clause 6.3.10).
+    pub const OFFSET: ParameterName = ParameterName::from_static("offset");
+    /// `count`, the request for the number of results a query matched (NGSI-LD clause 6.3.13).
+    pub const COUNT: ParameterName = ParameterName::from_static("count");
 
     /// Every parameter a layer reads.
-    pub const READ: [ParameterName; 21] = [
+    pub const READ: [ParameterName; 24] = [
         ParameterName::TYPE,
         ParameterName::ATTRS,
         ParameterName::PICK,
@@ -86,6 +92,9 @@ impl ParameterName {
         ParameterName::ORDER_BY,
         ParameterName::GEOMETRY_PROPERTY,
         ParameterName::DETAILS,
+        ParameterName::LIMIT,
+        ParameterName::OFFSET,
+        ParameterName::COUNT,
     ];
 
     /// A name known when the binary is built.

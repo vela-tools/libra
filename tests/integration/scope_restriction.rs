@@ -183,8 +183,9 @@ fn a_query_naming_no_scope_at_all_is_narrowed_rather_than_refused() {
 #[test]
 fn a_comma_disjunction_in_a_query_reaches_nothing_outside_the_allowed_scope() {
     // A comma is the disjunction of NGSI-LD clause 4.19 as `|` is, and the broker splits on it, so
-    // this filter names a scope outside the restriction. It is narrowed to the side inside it: the
-    // broker neither returns nor counts the entity in the other.
+    // this filter names a scope outside the restriction. It is narrowed to the side inside it, and
+    // the answer carries no count: a broker that matched more than the narrowed filter would count
+    // what was withheld.
     let stack = require_stack!(group::SCOPE_RESTRICTION);
     let kind = format!("CommaGarden{}", unique_id("Kind").rsplit(':').next().unwrap_or_default().replace('-', ""));
     let inside = seed_typed(&stack, &kind, "/Madrid/Gardens/Retiro");
@@ -219,5 +220,5 @@ fn a_comma_disjunction_in_a_query_reaches_nothing_outside_the_allowed_scope() {
         .collect();
 
     assert_eq!(ids, [inside.as_str()]);
-    assert_eq!(count.as_deref(), Some("1"), "the broker counted an entity outside the allowed scope");
+    assert_eq!(count, None, "a scope-restricted answer carries no count of what it withheld");
 }

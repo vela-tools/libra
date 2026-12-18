@@ -44,6 +44,7 @@ libra-proxy.workspace = true
 libra-registration-disclosure.workspace = true
 libra-tenant-layer.workspace = true
 libra-upstream-deadlines.workspace = true
+libra-visible-paging.workspace = true
 axum = "0.8.9"
 hyper = { version = "1.13.1", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.22", features = ["server-auto", "server-graceful", "service", "tokio"] }

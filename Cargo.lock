@@ -2616,6 +2616,8 @@ dependencies = [
  "libra-ngsi-ld-entity-document",
  "libra-ngsi-ld-operation",
  "libra-ngsi-ld-query",
+ "libra-ngsi-ld-representation",
+ "libra-ngsi-ld-representation-layer",
  "libra-response-json",
  "pretty_assertions",
  "thiserror 2.0.21",
@@ -2635,6 +2637,7 @@ dependencies = [
  "libra-enforcement-member",
  "libra-entity-preflight",
  "libra-json-body",
+ "libra-jsonld-context-layer",
  "libra-jsonld-term-expansion",
  "libra-linked-entity-layer",
  "libra-ngsi-ld-entity-document",
@@ -3063,6 +3066,8 @@ dependencies = [
  "http-body-util",
  "jstrict",
  "libra-json-body",
+ "libra-jsonld-context-layer",
+ "libra-jsonld-term-expansion",
  "libra-ngsi-ld-operation",
  "libra-ngsi-ld-operation-layer",
  "libra-ngsi-ld-query",
@@ -3447,6 +3452,7 @@ dependencies = [
  "libra-registration-disclosure",
  "libra-tenant-layer",
  "libra-upstream-deadlines",
+ "libra-visible-paging",
  "pretty_assertions",
  "tempfile",
  "thiserror 2.0.21",
@@ -3543,6 +3549,34 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "libra-visible-paging"
+version = "1.0.0-beta.2"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "jstrict",
+ "libra-json-body",
+ "libra-jsonld-context",
+ "libra-jsonld-term-expansion",
+ "libra-ngsi-ld-entity-document",
+ "libra-ngsi-ld-operation",
+ "libra-ngsi-ld-operation-layer",
+ "libra-ngsi-ld-query",
+ "libra-ngsi-ld-query-layer",
+ "libra-ngsi-ld-representation",
+ "libra-policy-engine",
+ "libra-policy-model",
+ "libra-problem-details",
+ "libra-response-json",
+ "pretty_assertions",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

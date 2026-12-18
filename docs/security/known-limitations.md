@@ -41,6 +41,9 @@ These are behaviours of this release, not open defects. Each follows from the NG
 > **An identifier in use is visible across types.** A create of an allowed type whose identifier is already held by an entity of another type is answered with the `409 Conflict` NGSI-LD requires. A restricted caller learns that the identifier is in use, and nothing about the entity holding it. Indistinguishable absence in [the threat model](threat-model.md#what-is-defended-and-by-what) covers the rest of that guarantee.
 
 > [!WARNING]
+> **A restricted page can be refused for what is withheld before it.** Under a restriction that withholds results, a query or a registration listing is paged over the results the caller may see, from a stretch of the broker's results that ends 50 past the page asked for. A page with more than 50 withheld results before its end is refused with `403`, so a caller learns that many results matching the query were withheld, though not which or how many. One withheld result never decides it. Paging stops at the 1000th result under such a restriction. Each page is read from the broker's first result, so a deeper page costs more broker requests. The [entity type restriction](../policies/entity-type-restriction.md#reads) describes the paging.
+
+> [!WARNING]
 > **The type and attribute index is not narrowed by scope.** A caller restricted by scope alone reads the full `/types` and `/attributes` index, because the index carries no scope dimension to filter by (ETSI GS CIM 009 v1.9.1 clause 5.7.5). Type names and counts outside what the restriction allows are visible there. Hiding entity types takes an [entity type restriction](../policies/entity-type-restriction.md).
 
 > [!WARNING]

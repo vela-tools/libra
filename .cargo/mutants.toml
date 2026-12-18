@@ -17,6 +17,9 @@ examine_globs = [
     # answers 404 tells the caller it exists.
     "crates/libra-problem-details/src/**/*.rs",
     "crates/libra-registration-disclosure/src/**/*.rs",
+    # How much of the broker a restricted page reads, and what it answers with: a page that came
+    # back short for a withheld result would tell the caller it matched.
+    "crates/libra-visible-paging/src/**/*.rs",
 ]
 
 # Each mutant is a rebuild and a test run, so both are made cheaper: the `mutants` profile in the

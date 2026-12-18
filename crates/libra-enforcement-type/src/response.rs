@@ -26,7 +26,11 @@ use libra_ngsi_ld_entity_document::{
 use libra_ngsi_ld_operation::resource::Resource;
 use libra_ngsi_ld_query::linked_entity::JoinMode;
 use libra_policy_model::entity_type::CompiledTypeRestriction;
-use libra_response_json::rewrite::{Answer, read, rewrite};
+use libra_response_json::{
+    results_count::withhold_count,
+    rewrite::{Answer, read, rewrite},
+    withheld::WithheldResults,
+};
 use tracing::debug;
 
 /// Where the attributes an entity the caller may see holds are read from, for an answer of the
@@ -163,22 +167,27 @@ pub async fn filter_join_response(
 /// of it too when the query asked for a `join`.
 ///
 /// Each entity is judged as a read of it by identifier is: shown only when every one of its types
-/// is allowed. A `FeatureCollection` is judged Feature by Feature.
+/// is allowed. A `FeatureCollection` is judged Feature by Feature. The broker's count of the
+/// results is removed, because it counts the withheld ones too, and the number withheld is recorded
+/// on the answer for the paging above.
 ///
 /// # Errors
 ///
 /// Returns [`TypeError::Unfilterable`] when the body cannot be read, its entities cannot be walked,
 /// or it is a single entity of a type outside the restriction rather than a list.
 pub async fn filter_query_response(
-    response: Response,
+    mut response: Response,
     restriction: &CompiledTypeRestriction,
     context: &ResolvedContext,
     join: Option<JoinMode>,
     max_body_bytes: usize,
 ) -> Result<Response, TypeError> {
-    rewrite(response, max_body_bytes, |document, media_type| {
-        let withheld = retain_entities(document, media_type, |entity| judge_entity(entity, restriction, context))?;
-        debug!(withheld, "withheld the entities outside the allowed types");
+    withhold_count(response.headers_mut());
+    let mut results_withheld = 0;
+
+    let mut response = rewrite(response, max_body_bytes, |document, media_type| {
+        results_withheld = retain_entities(document, media_type, |entity| judge_entity(entity, restriction, context))?;
+        debug!(withheld = results_withheld, "withheld the entities outside the allowed types");
 
         if let Some(mode) = join {
             let withheld = judge_linked(document, media_type, mode, |entity| judge_entity(entity, restriction, context))?;
@@ -190,7 +199,12 @@ pub async fn filter_query_response(
     .await
     .map_err(|error| TypeError::Unfilterable {
         reason: unfilterable_reason(&error),
-    })
+    })?;
+
+    // Only the results the query matched: a linked entity nested by a join is not a result.
+    WithheldResults::record(response.extensions_mut(), results_withheld);
+
+    Ok(response)
 }
 
 /// Judges one entity of an answer by its types: shown when every one of them, expanded under the

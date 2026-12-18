@@ -42,6 +42,7 @@ use libra_proxy::layer::ProxyService;
 use libra_registration_disclosure::RegistrationDisclosureLayer;
 use libra_tenant_layer::TenantLayer;
 use libra_upstream_deadlines::timeout::UpstreamTimeoutLayer;
+use libra_visible_paging::layer::VisiblePagingLayer;
 use std::{sync::Arc, time::Duration};
 use tower::{ServiceBuilder, util::BoxCloneSyncService};
 
@@ -74,6 +75,9 @@ fn enforcement(config: &Config, upstream: ProxyService, layers: EnforcementLayer
             // decision does not cover.
             .layer(AggregationEnforcementLayer::new(&config.aggregation))
             .layer(layers.time)
+            // Above the three that withhold results, so it pages over what they leave: a page
+            // short of results a restriction withheld would tell the caller they exist.
+            .layer(VisiblePagingLayer::new(config.payload.max_body_size_bytes))
             .layer(AttributeFilterLayer::new(config.payload.max_body_size_bytes))
             .layer(layers.scope)
             .layer(layers.entity_type)

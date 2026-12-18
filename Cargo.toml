@@ -119,6 +119,7 @@ libra-tenant-layer = { path = "crates/libra-tenant-layer" }
 libra-test-harness = { path = "crates/libra-test-harness" }
 libra-upstream-deadlines = { path = "crates/libra-upstream-deadlines" }
 libra-via-pseudonym = { path = "crates/libra-via-pseudonym" }
+libra-visible-paging = { path = "crates/libra-visible-paging" }
 
 [profile.release]
 lto = "fat"

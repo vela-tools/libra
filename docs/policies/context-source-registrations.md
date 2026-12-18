@@ -16,6 +16,10 @@ Registrations also show up in answers to other requests. A broker adds an `NGSIL
 
 A registration read by id that would be hidden gets the same `404` as a registration the broker does not hold. Libra writes both answers itself, so the body and headers match as well as the status. A different answer would tell the caller which registration ids exist outside what they may see.
 
+A registration listing under any of the three restrictions carries no `NGSILD-Results-Count`, even when the request asks for one with `count=true`. The broker counts the hidden registrations too, so its count would tell the caller how many were hidden.
+
+Such a listing is also paged over the registrations the caller may see, as a query under an [entity type restriction](entity-type-restriction.md#reads) is paged over its visible entities. A page the broker filled with a hidden registration would otherwise come back short. A page with more than 50 hidden registrations before its end, or that ends past the 1000th registration, is refused.
+
 ## What is refused outright
 
 - **Context source subscriptions** (`/csourceSubscriptions`) are refused to type- and scope-restricted callers, because their notifications reach an endpoint Libra never sees.

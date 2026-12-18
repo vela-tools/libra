@@ -18,6 +18,16 @@ In a batch body, a selector narrowed to nothing is dropped and the others are ke
 
 A read by identifier names no type, so it is judged by the entity the broker holds. Libra fetches the entity with a pre-flight request. An entity of a forbidden type gets the same `404` as an absent identifier, so a restricted caller cannot discover which identifiers exist or what they are.
 
+Each entity of a query answer is judged as a read of it by identifier would be. A type selection matches an entity when any one of its types matches (NGSI-LD 4.17), so `type=Vehicle` also brings back an entity typed both `Vehicle` and `Building`, and that entity is withheld from the answer. This holds for collection, batch and temporal queries alike.
+
+Such an answer carries no `NGSILD-Results-Count`, even when the request asks for one with `count=true`. The broker counts every entity it matched, on every page, so its count would tell the caller how many entities were withheld. Libra does not count them all again, so the header is removed. A `HEAD` loses it too, and `limit=0&count=true` answers an empty list with no count.
+
+Such an answer is also paged over the entities the caller may see, rather than over every entity the broker matched. A page the broker filled with an entity Libra withholds would come back short or empty, or with a link to a next page, and which of those happened would tell the caller whether the withheld entity matched the query. So Libra reads the broker's results from the first, in pages of 100, up to 50 results past the end of the page asked for, and answers with the visible entities of that page. How much it reads depends on `offset` and `limit` alone, never on how many entities are withheld, so an answer takes the same broker requests either way. It writes the `Link` headers to the previous and next pages itself and removes the broker's. A request that names no `limit` gets pages of 20. Three requests are refused:
+
+- A page with more than 50 withheld entities before its end is refused with `403`, because answering would mean a short page. The refusal says that many entities matching the query were withheld, which one hidden entity cannot cause.
+- A page that ends past the 1000th entity is refused with `400`, because each page is read from the first result and a deeper one costs more broker requests.
+- `join=flat` on a query is refused with `403`, because a flat answer lists what withheld entities link to, as [linked entity retrieval](linked-entity-retrieval.md#what-is-refused) describes. `join=inline` is paged.
+
 The pre-flight carries the request's tenant and none of its `@context`, whether the request sent that context inline or in a `Link` header. The broker therefore answers under the core context alone, and Libra reads the stored type under that same context. The context a request carries decides what the request's own names mean. It never changes which type a stored entity is taken to have. A type outside the default vocabulary comes back as its full IRI, which reads the same under every context, so an allowed entity stays allowed whichever context the caller uses. A registration that an update or a delete addresses is fetched and read the same way.
 
 `GET /types/{type}` naming a forbidden type is refused, and `/types` lists only the allowed types.
@@ -59,6 +69,8 @@ allowed = ["Vehicle"]
 | --- | --- |
 | `GET /entities?type=Vehicle` | forwarded unchanged |
 | `GET /entities?type=Vehicle,Building` | forwarded as `type=Vehicle` |
+| `GET /entities?type=Vehicle&count=true` | forwarded unchanged; an entity also typed `Building` is withheld, and the answer carries no `NGSILD-Results-Count` |
+| `GET /entities?type=Vehicle&limit=10&offset=10` | answered with the 11th to 20th entity the caller may see, read from the broker's first 100 results, with Libra's own links to the pages before and after |
 | `GET /entities?type=Vehicle;Building` | `403`: the conjunction names a forbidden type |
 | `GET /entities/urn:example:Building:1` | `404`, same body as a nonexistent identifier, whether or not the broker holds it |
 | `POST /entities` with `"type": "Building"` | `403` before the broker is reached |

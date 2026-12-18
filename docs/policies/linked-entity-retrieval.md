@@ -18,12 +18,13 @@ A `{...}` projection term in `attrs`, `pick` or `omit` is served together with a
 
 ## What is served
 
-`join=inline` and `join=flat`, on `/entities`, `/entities/{id}` and `POST /entityOperations/query`, whether `join` is in the query string or the `Query` body. Both are served in the normalized and concise representations and in `application/geo+json`. `join=flat` is served in the simplified representation too.
+`join=inline` and `join=flat`, on `/entities`, `/entities/{id}` and `POST /entityOperations/query`, whether `join` is in the query string or the `Query` body. Both are served in the normalized and concise representations and in `application/geo+json`. `join=flat` is served in the simplified representation too. Under a type or scope restriction, `join=flat` is served on `/entities/{id}` only.
 
 ## What is refused
 
 **With `403`:**
 
+- `join=flat` on a query, `/entities` or `POST /entityOperations/query`, under a type or scope restriction. A flat answer lists the entities linked from every entity the query matched beside those entities, so from the ones the restriction withholds too. A linked entity the caller may see would be there because a withheld entity linked to it, and its presence would tell that the withheld entity matched the query's `q`. A read by identifier is served, because the entity it links from is judged first, and `join=inline` nests each linked entity inside the entity that links to it, so it goes when that entity is withheld.
 - `join=inline` in the simplified representation, however it is asked for: `simplified` or its synonym `keyValues`, in `options` or in `format`. A Relationship's value is replaced by the linked entity there, and a withheld one cannot be told from data.
 - A join in `temporalValues` or `aggregatedValues`, or with a representation the request did not settle. A request does not settle it when `options` names two representations, `format` disagrees with `options`, or `options` carries a token NGSI-LD does not define. A broker may read such a token as a representation of its own, so the answer's shape is unknown.
 - A `join` value other than `flat`, `inline` or `@none`.
@@ -32,7 +33,10 @@ A `{...}` projection term in `attrs`, `pick` or `omit` is served together with a
 - Any of the above in a subscription's `notification`. That delivers linked entities straight to an endpoint Libra never sees.
 - Any join, or `{...}` path in `q`, on a temporal endpoint under a time restriction.
 
-**With `400`:** a join whose `pick` or `omit` removes `type` under a type restriction, or `scope` under a scope restriction, from any entity of the answer, linked entities included. A linked entity is judged by that member.
+**With `400`:**
+
+- A join whose `pick` or `omit` removes `type` under a type restriction, or `scope` under a scope restriction, from any entity of the answer, linked entities included. A linked entity is judged by that member.
+- A `Query` body that names `join` or `joinLevel` other than by those names, for any caller: as `ngsi-ld:join`, as the full IRI, or as a term the body's own `@context` defines. A broker that reads the body as JSON-LD takes such a member for the join itself, and Libra reads a body's join by its name.
 
 **With `502`:** an answer that is not recognisably a join answer, a linked member that holds something other than entities, or nesting deeper than 32 levels. The answer is withheld, not forwarded.
 

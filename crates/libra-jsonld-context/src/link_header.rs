@@ -110,6 +110,19 @@ pub struct MalformedLink {
 /// outside angle brackets, a target with no closing bracket, or a target that is not a URI
 /// reference. A link-value that repeats a parameter RFC 8288 allows only once is refused too.
 pub fn parse(header: &str) -> Result<Vec<Link>, MalformedLink> {
+    Ok(link_values(header)?.into_iter().map(|(_, link)| link).collect())
+}
+
+/// Parses a `Link` header into its link-values, each beside the text it was read from.
+///
+/// The text runs from the `<` that opens the target to the last parameter, without the comma that
+/// separates it from the next link-value, so the links a reader keeps can be written back as the
+/// broker wrote them.
+///
+/// # Errors
+///
+/// As [`parse`].
+pub fn link_values(header: &str) -> Result<Vec<(&str, Link)>, MalformedLink> {
     let mut links = Vec::new();
     let mut rest = header;
 
@@ -142,8 +155,9 @@ pub fn parse(header: &str) -> Result<Vec<Link>, MalformedLink> {
         let (params_text, remainder) = split_at_unquoted_comma(tail);
         let params = parse_params(params_text);
         refuse_repeats(&params)?;
+        let text = trimmed[..1 + close + 1 + params_text.len()].trim_end();
 
-        links.push(Link { target, params });
+        links.push((text, Link { target, params }));
         rest = remainder;
     }
 }
@@ -293,6 +307,21 @@ mod tests {
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].target.as_str(), "https://a.test/one.jsonld");
         assert_eq!(links[1].target.as_str(), "https://b.test/two.jsonld");
+    }
+
+    #[test]
+    fn each_link_value_keeps_the_text_it_was_read_from() {
+        let header = r#"</entities?type=A,B&offset=20>; rel="next";type="application/json" , <https://a.test/one.jsonld>; title="one, two"; rel="ctx""#;
+
+        let texts: Vec<&str> = link_values(header).unwrap().into_iter().map(|(text, _)| text).collect();
+
+        assert_eq!(
+            texts,
+            [
+                r#"</entities?type=A,B&offset=20>; rel="next";type="application/json""#,
+                r#"<https://a.test/one.jsonld>; title="one, two"; rel="ctx""#,
+            ]
+        );
     }
 
     #[test]

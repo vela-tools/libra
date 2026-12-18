@@ -28,7 +28,7 @@ use libra_policy_model::{
     member_on_write::MemberOnWrite,
     scope::{ScopePattern, ScopeRestriction},
 };
-use libra_response_json::{error::RewriteError, rewrite::rewrite};
+use libra_response_json::{error::RewriteError, results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
 
 /// What a registration body is expected to be, phrased for the caller.
@@ -86,24 +86,36 @@ pub async fn check_request(request: Request, operation: &Operation, restriction:
 ///
 /// A retrieval (NGSI-LD 5.10.1) whose registration is withheld is answered with a 404 of Libra's
 /// own, and so is the broker's 404 for one it does not hold: the broker's body and headers differ
-/// from Libra's, so passing them on would tell a hidden registration from an absent one.
+/// from Libra's, so passing them on would tell a hidden registration from an absent one. The
+/// broker's count of a listing is removed, because it counts the withheld registrations too, and
+/// the number withheld is recorded on the answer for the paging above.
 ///
 /// # Errors
 ///
 /// Returns [`ScopeError::Withheld`] when a retrieval's registration is withheld or the broker does
 /// not hold it, and [`ScopeError::ResponseUnfilterable`] when the body cannot be read or a listing
 /// is answered with one registration the restriction withholds.
-pub async fn filter_response(response: Response, resource: &Resource, allowed: &[ScopePattern], max_body_bytes: usize) -> Result<Response, ScopeError> {
+pub async fn filter_response(mut response: Response, resource: &Resource, allowed: &[ScopePattern], max_body_bytes: usize) -> Result<Response, ScopeError> {
     if response.status() == StatusCode::NOT_FOUND && matches!(resource, Resource::ContextSourceRegistration { .. }) {
         return Err(withheld(resource));
     }
 
-    rewrite(response, max_body_bytes, |document, _media_type| filter_document(document, allowed))
-        .await
-        .map_err(|error| match error {
-            RewriteError::Unreadable(unreadable) => ScopeError::ResponseUnfilterable { reason: unreadable.reason() },
-            RewriteError::Edit(Withheld) => withheld(resource),
-        })
+    withhold_count(response.headers_mut());
+    let mut results_withheld = 0;
+
+    let mut response = rewrite(response, max_body_bytes, |document, _media_type| {
+        results_withheld = filter_document(document, allowed)?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| match error {
+        RewriteError::Unreadable(unreadable) => ScopeError::ResponseUnfilterable { reason: unreadable.reason() },
+        RewriteError::Edit(Withheld) => withheld(resource),
+    })?;
+
+    WithheldResults::record(response.extensions_mut(), results_withheld);
+
+    Ok(response)
 }
 
 /// The refusal for a registration answer the restriction withholds whole.
@@ -121,21 +133,26 @@ fn withheld(resource: &Resource) -> ScopeError {
     ScopeError::Withheld { id: id.clone() }
 }
 
-/// Reduces the registrations of one answer document, or says the one it holds is withheld.
+/// Reduces the registrations of one answer document, and returns how many it withheld, or says the
+/// one it holds is withheld.
 ///
 /// A registration is judged as a linked entity is: the semantics of a read by identifier, where any
 /// allowed scope admits it and the answer shows only the allowed ones, and where a registration
 /// without `scope` is in no allowed scope.
-fn filter_document(document: &mut Value, allowed: &[ScopePattern]) -> Result<(), Withheld> {
+fn filter_document(document: &mut Value, allowed: &[ScopePattern]) -> Result<usize, Withheld> {
+    let mut withheld = 0;
     let visibility = for_each_registration(document, |registration| {
         Ok::<_, Withheld>(match judge_entity(Entity::Plain(registration), allowed) {
             EntityVisibility::Show => Visibility::Show,
-            EntityVisibility::Withhold => Visibility::Withhold,
+            EntityVisibility::Withhold => {
+                withheld += 1;
+                Visibility::Withhold
+            }
         })
     })?;
 
     match visibility {
-        Visibility::Show => Ok(()),
+        Visibility::Show => Ok(withheld),
         Visibility::Withhold => Err(Withheld),
     }
 }
@@ -172,7 +189,7 @@ mod tests {
             unscoped("urn:r:4"),
         ]);
 
-        assert_eq!(filter_document(&mut document, &madrid()), Ok(()));
+        assert_eq!(filter_document(&mut document, &madrid()), Ok(2));
         assert_eq!(
             document,
             json!([scoped("urn:r:1", json!("/Madrid/A")), scoped("urn:r:3", json!(["/Madrid/A"]))])
@@ -221,6 +238,6 @@ mod tests {
     fn a_retrieval_outside_the_restriction_or_without_a_scope_is_withheld() {
         assert_eq!(filter_document(&mut scoped("urn:r:2", json!("/Berlin/B")), &madrid()), Err(Withheld));
         assert_eq!(filter_document(&mut unscoped("urn:r:4"), &madrid()), Err(Withheld));
-        assert_eq!(filter_document(&mut scoped("urn:r:1", json!("/Madrid/A")), &madrid()), Ok(()));
+        assert_eq!(filter_document(&mut scoped("urn:r:1", json!("/Madrid/A")), &madrid()), Ok(0));
     }
 }

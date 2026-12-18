@@ -192,11 +192,11 @@ fn a_type_restricted_join_withholds_the_linked_entity_of_another_type() {
         Some(&json!(fleet.madrid))
     );
 
+    // A flat answer lists the entities linked from every entity the query matched, the ones the
+    // restriction withholds included, so a query is refused one.
     let (status, flat) = fleet.read(&proxy, "/ngsi-ld/v1/entities?type=Vehicle&join=flat&joinLevel=1");
-    assert_eq!(status, StatusCode::OK, "{flat}");
-    assert!(entity(&flat, &fleet.building).is_none(), "the linked Building is withheld: {flat}");
-    assert!(entity(&flat, &fleet.madrid).is_some(), "a linked car park is shown: {flat}");
-    assert!(entity(&flat, &fleet.vehicle).is_some());
+    assert_eq!(status, StatusCode::FORBIDDEN, "{flat}");
+    assert!(!flat.to_string().contains(&fleet.madrid), "no linked entity reached the caller: {flat}");
 }
 
 #[test]
@@ -219,10 +219,11 @@ fn a_scope_restricted_join_withholds_the_linked_entity_in_another_scope() {
         Some(&json!("/Madrid/Gardens/Sol"))
     );
 
+    // A flat answer lists the entities linked from every entity the query matched, the ones the
+    // restriction withholds included, so a query is refused one.
     let (status, flat) = fleet.read(&proxy, "/ngsi-ld/v1/entities?type=Vehicle&join=flat&joinLevel=1");
-    assert_eq!(status, StatusCode::OK, "{flat}");
-    assert!(entity(&flat, &fleet.berlin).is_none(), "the car park in Berlin is withheld: {flat}");
-    assert!(entity(&flat, &fleet.madrid).is_some(), "the car park in Madrid is shown: {flat}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{flat}");
+    assert!(!flat.to_string().contains(&fleet.madrid), "no linked entity reached the caller: {flat}");
 }
 
 #[test]
@@ -295,7 +296,8 @@ fn an_inline_join_is_refused_in_every_spelling_of_the_simplified_representation(
 }
 
 /// A flat join keeps every linked entity an entity of its own, so it is judged in the simplified
-/// representation however that is spelled.
+/// representation however that is spelled. On a read by identifier it is served, because the entity
+/// it links from is judged first.
 #[test]
 fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
     let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
@@ -303,7 +305,7 @@ fn a_flat_join_is_judged_in_every_spelling_of_the_simplified_representation() {
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
 
     for query in ["options=simplified", "format=simplified"] {
-        let (status, flat) = fleet.read(&proxy, &format!("/ngsi-ld/v1/entities?type=Vehicle&join=flat&joinLevel=1&{query}"));
+        let (status, flat) = fleet.read(&proxy, &format!("/ngsi-ld/v1/entities/{}?join=flat&joinLevel=1&{query}", fleet.vehicle));
 
         assert_eq!(status, StatusCode::OK, "{query}: {flat}");
         assert!(entity(&flat, &fleet.building).is_none(), "{query}: the linked Building is withheld: {flat}");
@@ -326,14 +328,17 @@ fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
     let fleet = Fleet::seed(&stack, "join-body");
     let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", SCOPE_RESTRICTION));
 
-    let response = proxy
-        .post("/ngsi-ld/v1/entityOperations/query")
-        .header("NGSILD-Tenant", &fleet.tenant)
-        .bearer_auth(token("writer"))
-        .json(&json!({ "type": "Query", "entities": [{ "type": "Vehicle" }], "join": "flat", "joinLevel": 1 }))
-        .send()
-        .expect("proxy should answer");
+    let query = |join: &str| {
+        proxy
+            .post("/ngsi-ld/v1/entityOperations/query")
+            .header("NGSILD-Tenant", &fleet.tenant)
+            .bearer_auth(token("writer"))
+            .json(&json!({ "type": "Query", "entities": [{ "type": "Vehicle" }], "join": join, "joinLevel": 1 }))
+            .send()
+            .expect("proxy should answer")
+    };
 
+    let response = query("inline");
     if stack.kind == BrokerKind::OrionLd {
         stack.unsupported("no `join` in a query body (400)");
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -341,8 +346,51 @@ fn a_join_in_a_batch_query_body_is_judged_like_one_in_the_query_string() {
     }
     assert_eq!(response.status(), StatusCode::OK);
     let answer: Value = response.json().expect("the answer should be JSON");
-    assert!(entity(&answer, &fleet.berlin).is_none(), "the car park in Berlin is withheld: {answer}");
-    assert!(entity(&answer, &fleet.madrid).is_some(), "the car park in Madrid is shown: {answer}");
+    let vehicle = fleet.vehicle_in(&answer);
+    assert_eq!(linked(vehicle, "isParked"), None, "the car park in Berlin is withheld: {vehicle}");
+    assert_eq!(
+        linked(vehicle, "parkedBefore").and_then(|parking| parking.get("id")),
+        Some(&json!(fleet.madrid)),
+        "the car park in Madrid is shown: {vehicle}"
+    );
+
+    // As in the query string, a flat join is refused on a query under the restriction.
+    assert_eq!(query("flat").status(), StatusCode::FORBIDDEN);
+}
+
+/// A broker that reads a `Query` body as JSON-LD takes a member whose name expands to the IRI of
+/// `join` for the join itself, as Andromeda 1.1.1 does under a term the body's own context defines.
+/// Read by its name, such a join would reach the broker unjudged, so it is refused for any caller.
+#[test]
+fn a_join_a_query_body_names_otherwise_is_refused() {
+    let stack = require_stack!(group::LINKED_ENTITY_RETRIEVAL);
+    let fleet = Fleet::seed(&stack, "join-renamed");
+    let proxy = broker_proxy(&stack, &policies(&fleet.tenant, "read", TYPE_RESTRICTION));
+    let query = json!({ "type": "Query", "entities": [{ "type": "Vehicle" }] });
+
+    for (content_type, renamed) in [
+        ("application/json", json!({ "ngsi-ld:join": "flat", "ngsi-ld:hasJoinLevel": 1 })),
+        ("application/json", json!({ "https://uri.etsi.org/ngsi-ld/join": "flat", "joinLevel": 1 })),
+        (
+            "application/ld+json",
+            json!({ "@context": [{ "j": "https://uri.etsi.org/ngsi-ld/join" }, CORE_CONTEXT], "j": "flat", "joinLevel": 1 }),
+        ),
+    ] {
+        let mut body = query.clone();
+        body.as_object_mut().expect("an object").extend(renamed.as_object().expect("an object").clone());
+
+        let response = proxy
+            .post("/ngsi-ld/v1/entityOperations/query")
+            .header("NGSILD-Tenant", &fleet.tenant)
+            .header("Content-Type", content_type)
+            .bearer_auth(token("writer"))
+            .body(body.to_string())
+            .send()
+            .expect("proxy should answer");
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert!(!response.text().unwrap_or_default().contains(&fleet.building), "{body}");
+    }
 }
 
 #[test]

@@ -21,7 +21,7 @@ The question that decides between the two options is what a second scope means. 
 | Scope array in a response | reduced to the allowed scopes | whole, because every scope is allowed |
 | Write, update or delete by id | every scope must be allowed | every scope must be allowed |
 | Create or batch write | every scope in the payload must be allowed | every scope in the payload must be allowed |
-| Pagination | intact while the broker honours `scopeQ` | broken unless Libra over-fetches and re-pages |
+| Pagination | Libra pages over the visible entities itself; a broker that honours `scopeQ` leaves none withheld | the same paging, with more entities withheld and more pages refused |
 | Extra work in Libra | a rewrite of the `scope` member, and a check of each entity of a query answer | a response filter, plus pagination handling |
 | Failure mode if the broker ignores `scopeQ` | entities outside the restriction are withheld, so the page comes back short | the same |
 
@@ -36,7 +36,7 @@ An entity is visible to a caller when at least one of its scopes is allowed, and
 - **Writes.** A write that names an entity requires every one of its scopes to be allowed. A payload that creates or moves an entity requires every scope it declares to be allowed. A caller who can see an entity through one scope must not be able to alter or delete it for the holders of another. Reads are the lenient side, and writes are the strict side.
 - **Compression.** The outbound request carries no `Accept-Encoding` while a scope restriction is in force, because a compressed body cannot be rewritten. Returning it untouched would be the leak this prevents. A success response that is encoded, over the body limit, not JSON or not parseable is refused.
 
-Costs: one parse and serialisation per read response, bounded by the payload limit and sitting beside the attribute filter's own rewrite. Under a broker that honours `scopeQ` there is no pagination effect, because no entity leaves a page. Under one that ignores it, the withheld entities leave short pages, and a `NGSILD-Results-Count` that counts them.
+Costs: one parse and serialisation per read response, bounded by the payload limit and sitting beside the attribute filter's own rewrite. A query answer is paged over the visible entities by Libra itself, whatever the broker, because a broker that ignored `scopeQ` would otherwise fill its pages with entities Libra withholds and leave them short. Each page is read from the broker's first result, in pages of 100, up to 50 past the end of the page asked for, so a deeper page costs more broker requests, paging stops at the 1000th entity, and a page with more than 50 withheld entities before its end is refused. Under a broker that honours `scopeQ` none is withheld, and no page is refused. Such a broker would also count the withheld entities in `NGSILD-Results-Count`, so an answer under a scope restriction carries no count, whatever the broker.
 
 What stays open under A is the `/types` and `/attributes` indexes. They are not narrowed by scope, because neither the request nor the aggregate the broker answers with carries a scope (NGSI-LD 5.7.5 to 5.7.10), so a scope-restricted caller sees type and attribute names, and their counts, from outside the restriction.
 
@@ -48,11 +48,7 @@ An entity is visible to a caller only when every one of its scopes is allowed. T
 - **Collection and batch query.** `scopeQ` still narrows the request, which keeps the broker's work down, but the answer has to be filtered more strictly than under A. An entity with any scope outside the restriction is dropped, including the ones `scopeQ` rightly matched on another scope. This is the only way to get the all rule, for the reason given under the problem above.
 - **Writes.** Identical to A.
 
-The difficulty is pagination. Under A, a conformant broker returns only entities the caller may see. Under B, it returns entities that Libra then drops as a matter of course. The broker applies `limit` and `offset` before Libra sees the page, so dropping entities leaves short pages, a wrong `NGSILD-Results-Count`, and `Link` headers (RFC 8288) that point at the wrong next page. A correct implementation has to do one of these:
-
-1. **Over-fetch and re-page.** Libra reads from the broker until it has a full page of visible entities, recomputes the count by reading every page, and rewrites `Link` itself. It is correct. It costs a variable number of broker round trips per request, and the cost grows with the share of entities the caller may not see.
-2. **Make the broker exclude them.** Push a negative condition into the request so only entities whose every scope is allowed match. `scopeQ` has no way to say it, so this needs a broker extension and is not portable.
-3. **Accept short pages and a wrong count.** Simple, and wrong for any client that reads `Results-Count` or stops on a short page.
+The difficulty is pagination. Under A, a conformant broker returns only entities the caller may see. Under B, it returns entities that Libra then drops as a matter of course. The broker applies `limit` and `offset` before Libra sees the page, so dropping entities would leave short pages and `Link` headers (RFC 8288) that point at the wrong next page. Libra already pages over the visible entities itself under A, for a broker that ignores `scopeQ`, and B would reuse that paging. What B changes is how often it withholds. Every page reads up to 50 entities past its end, so a tenant where many entities carry a scope outside the restriction would see deeper pages refused, and no count. Pushing the all rule into the request instead would need a negative condition that `scopeQ` cannot say, so a broker extension that is not portable.
 
 The all rule also changes what the `/types` and `/attributes` indexes can report, since an entity with a scope outside the restriction no longer counts toward them. Narrowing those indexes by scope needs a recompute rather than a response filter, which is the same gap option A leaves.
 

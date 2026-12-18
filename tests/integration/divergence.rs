@@ -18,6 +18,17 @@ pub fn keeps_no_scopes(stack: &Endpoints) -> bool {
     lacking
 }
 
+/// Whether the broker refuses an entity of several types (NGSI-LD v1.9.1 clause 4.17), recording
+/// that the test cannot check Libra against it. Orion-LD 1.14.0 answers a type array with 400 Not a
+/// JSON String. A test that gets `true` has no entity to seed, and stops.
+pub fn refuses_several_types(stack: &Endpoints) -> bool {
+    let lacking = stack.kind == BrokerKind::OrionLd;
+    if lacking {
+        stack.untested("refuses an entity of several types: 1.14.0 answers a type array with 400 Not a JSON String");
+    }
+    lacking
+}
+
 /// Whether the broker has no API for the `@context`s it hosts (NGSI-LD v1.9.1 clauses 6.29 and
 /// 6.30), recording so when it has none. Stellio 2.40.0 answers `/jsonldContexts` with 404, as a path
 /// it does not serve.

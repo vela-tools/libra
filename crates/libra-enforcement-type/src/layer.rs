@@ -384,6 +384,7 @@ mod tests {
     use libra_ngsi_ld_query_layer::layer::{QueryLayer, read_query};
     use libra_ngsi_ld_representation_layer::RepresentationLayer;
     use libra_policy_model::{effect::Effect, entity_type::TypeRestriction, member_on_write::MemberOnWrite, policy::PolicyId};
+    use libra_response_json::withheld::WithheldResults;
     use pretty_assertions::assert_eq;
     use std::sync::{Mutex, PoisonError};
     use tower::util::BoxCloneService;
@@ -1478,6 +1479,11 @@ mod tests {
         let response = joined("/ngsi-ld/v1/entities?type=Vehicle&join=inline", &answer).await;
 
         assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            WithheldResults::of(response.extensions()),
+            0,
+            "a linked entity is not a result, so the paging above does not count it"
+        );
         let body = strict::parse(body_of(response).await.as_bytes()).expect("JSON");
         let vehicle = first(&body);
         assert_eq!(
@@ -1494,13 +1500,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_linked_entity_of_a_forbidden_type_or_of_no_type_is_withheld_from_a_flat_answer() {
-        let answer = json!([{ "id": ENTITY, "type": "Vehicle" }, building("urn:ngsi-ld:Building:1"), { "id": "urn:ngsi-ld:Thing:1" }]);
+    async fn a_flat_join_on_a_query_is_refused() {
+        // A flat answer lists the entities linked from every entity the query matched, the ones this
+        // restriction withholds included, so a linked entity shown would say a withheld one matched.
+        // A read by identifier is served: its entity is judged before anything it links to.
+        let answer = json!([{ "id": ENTITY, "type": "Vehicle" }, building("urn:ngsi-ld:Building:1")]);
 
         let response = joined("/ngsi-ld/v1/entities?type=Vehicle&join=flat", &answer).await;
 
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(body_of(response).await, json!([{ "id": ENTITY, "type": "Vehicle" }]).to_string());
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!body_of(response).await.contains("urn:ngsi-ld:Building:1"));
     }
 
     #[tokio::test]

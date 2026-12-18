@@ -62,7 +62,15 @@ x-tenants: &tenants
       {"name": "join-refused", "dbSchema": "join_refused"},
       {"name": "join-body-refused", "dbSchema": "join_body_refused"},
       {"name": "join-sub-refused", "dbSchema": "join_sub_refused"},
-      {"name": "join-body-allowed", "dbSchema": "join_body_allowed"}
+      {"name": "join-body-allowed", "dbSchema": "join_body_allowed"},
+      {"name": "join-renamed", "dbSchema": "join_renamed"},
+      {"name": "counts-type", "dbSchema": "counts_type"},
+      {"name": "counts-scope", "dbSchema": "counts_scope"},
+      {"name": "counts-registrations", "dbSchema": "counts_registrations"},
+      {"name": "paging-type", "dbSchema": "paging_type"},
+      {"name": "paging-batch", "dbSchema": "paging_batch"},
+      {"name": "paging-walk", "dbSchema": "paging_walk"},
+      {"name": "paging-registrations", "dbSchema": "paging_registrations"}
     ]}}
 
 services:

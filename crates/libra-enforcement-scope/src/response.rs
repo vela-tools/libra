@@ -16,7 +16,7 @@ use libra_ngsi_ld_entity_document::{entities::retain_entities, linked::judge_lin
 use libra_ngsi_ld_query::linked_entity::JoinMode;
 use libra_ngsi_ld_representation::accept::MediaType;
 use libra_policy_model::scope::ScopePattern;
-use libra_response_json::rewrite::rewrite;
+use libra_response_json::{results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
 
 /// Reduces the `scope` member of a successful answer to a read by identifier to the scopes `allowed`
@@ -47,28 +47,38 @@ pub async fn filter_response(response: Response, allowed: &[ScopePattern], join:
 /// Each entity is judged as a read of it by identifier is, except that one is withheld from the
 /// answer rather than refused: a query may still answer with the entities it may show. A broker
 /// that ignored the injected `scopeQ` therefore leaks nothing, neither an entity in another scope
-/// nor one in no scope at all. A `FeatureCollection` is judged Feature by Feature.
+/// nor one in no scope at all. A `FeatureCollection` is judged Feature by Feature. The broker's
+/// count of the results is removed, because such a broker counts the withheld ones too, and the
+/// number withheld is recorded on the answer for the paging above.
 ///
 /// # Errors
 ///
 /// As [`filter_response`], and when the answer is a single entity no allowed scope covers rather
 /// than a list.
 pub async fn filter_query_response(
-    response: Response,
+    mut response: Response,
     allowed: &[ScopePattern],
     join: Option<JoinMode>,
     max_body_bytes: usize,
 ) -> Result<Response, ScopeError> {
-    rewrite(response, max_body_bytes, |document, media_type| {
-        let withheld = retain_entities(document, media_type, |entity| judge_entity(entity, allowed))?;
-        debug!(withheld, "withheld the entities outside the allowed scopes");
+    withhold_count(response.headers_mut());
+    let mut results_withheld = 0;
+
+    let mut response = rewrite(response, max_body_bytes, |document, media_type| {
+        results_withheld = retain_entities(document, media_type, |entity| judge_entity(entity, allowed))?;
+        debug!(withheld = results_withheld, "withheld the entities outside the allowed scopes");
 
         judge_join(document, media_type, allowed, join)
     })
     .await
     .map_err(|error| ScopeError::ResponseUnfilterable {
         reason: unfilterable_reason(&error),
-    })
+    })?;
+
+    // Only the results the query matched: a linked entity nested by a join is not a result.
+    WithheldResults::record(response.extensions_mut(), results_withheld);
+
+    Ok(response)
 }
 
 /// Withholds every linked entity of a `join` answer that no allowed scope covers.

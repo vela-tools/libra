@@ -252,6 +252,7 @@ mod tests {
     use jstrict::{Print, Value, json, object::Key};
     use libra_config::representation::RepresentationStrictness;
     use libra_json_body::{request_body::RequestBody, strict};
+    use libra_jsonld_context_layer::RequestContextExtension;
     use libra_jsonld_term_expansion::resolved::ResolvedContext;
     use libra_linked_entity_layer::layer::LinkedEntityLayer;
     use libra_ngsi_ld_operation_layer::layer::{OperationLayer, classify};
@@ -401,6 +402,11 @@ mod tests {
         request
             .extensions_mut()
             .insert(RequestBody::read(body.as_bytes()).expect("the test body should read"));
+        // The context layer above resolves one for every request; the linked entity layer reads a
+        // query body's names under it.
+        request.extensions_mut().insert(RequestContextExtension(Arc::new(
+            ResolvedContext::from_json(r#"{ "ngsi-ld": "https://uri.etsi.org/ngsi-ld/" }"#).expect("the test context should process"),
+        )));
 
         if let Some(decision) = decision {
             request.extensions_mut().insert(decision);
@@ -443,12 +449,16 @@ mod tests {
         run_replying(broker_url, request, seen, Reply::json(&json!([]))).await
     }
 
-    /// The layer under the four that resolve, above authorization, what it reads.
     async fn run_replying(broker_url: &str, request: Request, seen: &Seen, reply: Reply) -> Response {
+        run_with(broker_url, request, upstream_replying(seen, reply)).await
+    }
+
+    /// The layer under the four that resolve, above authorization, what it reads.
+    async fn run_with(broker_url: &str, request: Request, inner: BoxCloneService<Request, Response, Infallible>) -> Response {
         let scope = ScopeEnforcementLayer::new(preflight(broker_url), 64 * 1024);
-        let mut service = OperationLayer::new().layer(QueryLayer::new().layer(
-            LinkedEntityLayer::new().layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(scope.layer(upstream_replying(seen, reply)))),
-        ));
+        let mut service = OperationLayer::new().layer(
+            QueryLayer::new().layer(LinkedEntityLayer::new().layer(RepresentationLayer::new(RepresentationStrictness::default()).layer(scope.layer(inner)))),
+        );
 
         service.call(request).await.unwrap_or_else(|error| match error {})
     }
@@ -1114,6 +1124,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_linked_entity_in_a_flat_answer_keeps_only_its_allowed_scopes() {
+        let server = broker(scoped(json!("/Madrid/Fleet"))).await;
         let seen = Seen::default();
         let answer = json!([
             { "id": ENTITY, "type": "Vehicle", "scope": "/Madrid/Fleet", "isParked": { "object": "urn:ngsi-ld:OffStreetParking:Both" } },
@@ -1123,8 +1134,8 @@ mod tests {
         ]);
 
         let response = run_replying(
-            "http://127.0.0.1:1",
-            request(Method::GET, "/ngsi-ld/v1/entities?type=Vehicle&join=flat", Some(allow_decision()), ""),
+            &server.uri(),
+            request(Method::GET, &format!("{}?join=flat", by_id()), Some(allow_decision()), ""),
             &seen,
             Reply::json(&answer),
         )
@@ -1161,7 +1172,8 @@ mod tests {
     #[tokio::test]
     async fn a_join_in_a_query_body_is_served_and_judged() {
         let seen = Seen::default();
-        let answer = json!([scoped(json!("/Madrid/Fleet")), parking("Berlin", json!("/Berlin/Centre"))]);
+        let answer = json!([{ "id": ENTITY, "type": "Vehicle", "scope": "/Madrid/Fleet",
+            "isParked": { "type": "Relationship", "object": "urn:ngsi-ld:OffStreetParking:Berlin", "entity": parking("Berlin", json!("/Berlin/Centre")) } }]);
 
         let response = run_replying(
             "http://127.0.0.1:1",
@@ -1169,7 +1181,7 @@ mod tests {
                 Method::POST,
                 "/ngsi-ld/v1/entityOperations/query",
                 Some(allow_decision()),
-                r#"{"type": "Query", "entities": [{"type": "Vehicle"}], "join": "flat", "joinLevel": 1}"#,
+                r#"{"type": "Query", "entities": [{"type": "Vehicle"}], "join": "inline", "joinLevel": 1}"#,
             ),
             &seen,
             Reply::json(&answer),
@@ -1177,7 +1189,38 @@ mod tests {
         .await;
 
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(body_json(response).await, json!([scoped(json!("/Madrid/Fleet"))]));
+        assert_eq!(
+            body_json(response).await,
+            json!([{ "id": ENTITY, "type": "Vehicle", "scope": "/Madrid/Fleet",
+                "isParked": { "type": "Relationship", "object": "urn:ngsi-ld:OffStreetParking:Berlin" } }])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_flat_join_on_a_query_is_refused_before_it_is_sent() {
+        // A flat answer lists the entities linked from every entity the query matched, the ones this
+        // restriction withholds included, so a linked entity shown would say a withheld one matched.
+        for (method, uri, body) in [
+            (Method::GET, "/ngsi-ld/v1/entities?type=Vehicle&join=flat&joinLevel=1", ""),
+            (
+                Method::POST,
+                "/ngsi-ld/v1/entityOperations/query",
+                r#"{"type": "Query", "entities": [{"type": "Vehicle"}], "join": "flat", "joinLevel": 1}"#,
+            ),
+        ] {
+            let seen = Seen::default();
+
+            let response = run_replying(
+                "http://127.0.0.1:1",
+                request(method, uri, Some(allow_decision()), body),
+                &seen,
+                Reply::json(&json!([])),
+            )
+            .await;
+
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+            assert_eq!(seen.uri(), None, "{uri}");
+        }
     }
 
     #[tokio::test]

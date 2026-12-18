@@ -228,6 +228,7 @@ mod tests {
     use libra_ngsi_ld_query_layer::layer::{QueryLayer, read_query};
     use libra_ngsi_ld_representation_layer::RepresentationLayer;
     use libra_policy_model::{attribute::AttributeAction, effect::Effect};
+    use libra_response_json::withheld::WithheldResults;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex, PoisonError};
@@ -1009,6 +1010,65 @@ mod tests {
             json!([{ "id": "urn:r:1", "type": "ContextSourceRegistration", "endpoint": "http://source.test",
                 "information": [{ "entities": [{ "type": "Vehicle" }], "propertyNames": ["speed"] }] }])
         );
+    }
+
+    /// A broker answering every request with `body`, counting two results it matched.
+    fn counting(body: &'static str) -> BoxCloneService<Request, Response, Infallible> {
+        BoxCloneService::new(tower::service_fn(move |_request: Request| async move {
+            Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, "application/json")
+                .header("NGSILD-Results-Count", "2")
+                .body(Body::from(body))
+                .unwrap_or_else(|_| Response::new(Body::empty())))
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_registration_listing_carries_no_count_of_the_registrations_it_withheld() {
+        // A registration naming only a hidden attribute is left registering nothing and withheld
+        // whole, and the broker counted it. What the count says beyond the rows that arrive is
+        // what was hidden, so it goes whether or not this page withheld anything.
+        const ANSWER: &str = r#"[
+            {"id":"urn:r:1","type":"ContextSourceRegistration","endpoint":"http://source.test","information":[{"entities":[{"type":"Vehicle"}],"propertyNames":["speed"]}]},
+            {"id":"urn:r:2","type":"ContextSourceRegistration","endpoint":"http://source.test","information":[{"entities":[{"type":"Vehicle"}],"propertyNames":["location"]}]}
+        ]"#;
+
+        let response = run(
+            request(
+                Method::GET,
+                "/ngsi-ld/v1/csourceRegistrations?type=Vehicle&count=true",
+                Some(decision(AttributeAction::Pick, &["speed"])),
+                "",
+            ),
+            counting(ANSWER),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key("NGSILD-Results-Count"));
+        assert_eq!(WithheldResults::of(response.extensions()), 1, "recorded for the paging above");
+        let body: Value = serde_json::from_str(&body_of(response).await).unwrap_or(Value::Null);
+        assert_eq!(body.as_array().map(Vec::len), Some(1), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_entity_query_keeps_its_count_because_no_entity_is_withheld() {
+        // This restriction removes attributes, never an entity, so every entity the broker counted
+        // is one the caller receives.
+        let response = run(
+            request(
+                Method::GET,
+                "/ngsi-ld/v1/entities?type=Vehicle&count=true",
+                Some(decision(AttributeAction::Omit, &["location"])),
+                "",
+            ),
+            counting(r#"[{"id":"urn:1","type":"Vehicle"},{"id":"urn:2","type":"Vehicle"}]"#),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get("NGSILD-Results-Count").unwrap(), "2");
     }
 
     #[tokio::test]

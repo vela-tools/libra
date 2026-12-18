@@ -5,7 +5,10 @@
 //! through, refuses a body it cannot read, parses it as what the broker says it is, writes it back,
 //! and restates its length. They are done here once, so the checks that make a rewrite fail closed
 //! cannot drift apart between the layers that depend on them. What a layer removes stays with the
-//! layer.
+//! layer. A layer that withholds whole results also removes the broker's count of them, which
+//! [`results_count`] owns, and records how many it withheld, which [`withheld`] owns.
 
 pub mod error;
+pub mod results_count;
 pub mod rewrite;
+pub mod withheld;

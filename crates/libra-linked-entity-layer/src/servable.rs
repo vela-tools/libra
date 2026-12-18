@@ -36,6 +36,14 @@ pub enum JoinRefusal {
     /// `aggregatedValues`, or a representation the request did not settle.
     #[strum(to_string = "a join in a representation whose linked entities cannot be found")]
     UndescribableRepresentation,
+    /// A flat join on a query (clause 4.5.23.3), under a restriction that withholds the query's
+    /// results.
+    ///
+    /// A flat answer lists the entities linked from every result the query matched beside the
+    /// results, so from the withheld ones too. A linked entity the caller may see would be listed
+    /// because a withheld result links to it, which tells that the withheld result matched.
+    #[strum(to_string = "a flat join on a query, which lists what withheld results link to")]
+    FlatQuery,
 }
 
 /// Why the linked-entity rule could not be applied to a request.

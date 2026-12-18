@@ -166,7 +166,7 @@ mod tests {
         assert!(is_term_valued(&ParameterName::ATTRS));
         // A scope is a path and a limit is a number. Expanding either would be wrong.
         assert!(!is_term_valued(&ParameterName::SCOPE_Q));
-        assert!(!is_term_valued(&ParameterName::from_static("limit")));
+        assert!(!is_term_valued(&ParameterName::LIMIT));
         assert!(!is_term_valued(&ParameterName::Q), "the names in q are inside the expression");
     }
 

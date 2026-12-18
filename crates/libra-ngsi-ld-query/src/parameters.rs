@@ -207,8 +207,8 @@ mod tests {
     fn a_valueless_parameter_is_present_and_empty() {
         let parameters = QueryParameters::parse("count").unwrap();
 
-        assert!(parameters.contains(&ParameterName::from_static("count")));
-        assert_eq!(parameters.get(&ParameterName::from_static("count")), Some(""));
+        assert!(parameters.contains(&ParameterName::COUNT));
+        assert_eq!(parameters.get(&ParameterName::COUNT), Some(""));
     }
 
     #[test]
@@ -274,6 +274,15 @@ mod tests {
         // The entity type layer reads `details` to decide whether an attribute list needs its types
         // fetched beside it.
         assert!(case_variant("Details=true"));
+    }
+
+    #[test]
+    fn a_case_variant_of_a_paging_parameter_is_refused() {
+        // Libra sets `offset` and `limit` itself on each page it reads under a restriction, and a
+        // second spelling a broker reads the same would move the page from under it.
+        for query in ["OFFSET=7", "Limit=1", "Count=true"] {
+            assert!(case_variant(query), "{query}");
+        }
     }
 
     #[test]

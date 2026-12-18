@@ -12,12 +12,14 @@ use axum::{
 use http::request::Parts;
 use jstrict::Value;
 use libra_json_body::request_body::RequestBody;
+use libra_jsonld_context_layer::RequestContextExtension;
+use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
 use libra_ngsi_ld_operation::{
     operation::{Mode, Operation},
     resource::{BatchAction, Resource},
 };
 use libra_ngsi_ld_operation_layer::classified::operation;
-use libra_ngsi_ld_query::linked_entity::LinkedEntityRequest;
+use libra_ngsi_ld_query::{linked_entity::LinkedEntityRequest, parameter_name::ParameterName};
 use libra_ngsi_ld_query_layer::parsed::parameters;
 use libra_problem_details::problem::Problem;
 use std::{
@@ -122,11 +124,56 @@ fn resolve(parts: &Parts) -> Result<LinkedEntityRequest, Problem> {
 
     let requested = match Carrier::of(operation) {
         Carrier::QueryString => parameters.linked_entity_request(),
-        Carrier::QueryBody => LinkedEntityRequest::of_query(parameters, document(parts)?),
+        Carrier::QueryBody => {
+            refuse_renamed_join(document(parts)?, context(parts)?)?;
+            LinkedEntityRequest::of_query(parameters, document(parts)?)
+        }
         Carrier::Subscription => document(parts)?.map_or(Ok(LinkedEntityRequest::NOTHING), LinkedEntityRequest::of_subscription),
     };
 
     requested.map_err(|error| Problem::BadRequest(error.to_string()))
+}
+
+/// The IRIs the NGSI-LD core context gives `join` and `joinLevel` (`ngsi-ld:join` and
+/// `ngsi-ld:hasJoinLevel` in the v1.9 core context).
+const JOIN_IRIS: [&str; 2] = ["https://uri.etsi.org/ngsi-ld/join", "https://uri.etsi.org/ngsi-ld/hasJoinLevel"];
+
+/// Refuses a `Query` body that names `join` or `joinLevel` other than by those names.
+///
+/// A broker that reads the body as JSON-LD takes a member whose name expands to the IRI of `join`
+/// for the join itself: Andromeda 1.1.1 does, under a term the body's own `@context` defines. Every
+/// reader here reads a body's join by its name, so a join under another name would reach the broker
+/// unjudged, and a restriction that refuses a join would refuse nothing.
+fn refuse_renamed_join(document: Option<&Value>, context: &ResolvedContext) -> Result<(), Problem> {
+    let Some(query) = document.and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let (join, join_level) = (ParameterName::JOIN, ParameterName::JOIN_LEVEL);
+    let named = [join.as_str(), join_level.as_str()];
+
+    for entry in query {
+        let name = entry.key.as_str();
+        if named.contains(&name) || name.starts_with('@') {
+            continue;
+        }
+
+        if let Some(iri) = context.expand(&Term::new(name)).filter(|iri| JOIN_IRIS.contains(&iri.as_str())) {
+            return Err(Problem::BadRequest(format!(
+                "the Query body names {iri} as '{name}': name it 'join' or 'joinLevel', as NGSI-LD does"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+/// The context the request's names are read under, resolved above.
+fn context(parts: &Parts) -> Result<&ResolvedContext, Problem> {
+    parts
+        .extensions
+        .get::<RequestContextExtension>()
+        .map(|extension| extension.0.as_ref())
+        .ok_or_else(|| Problem::Internal("the request context was not resolved before linked entity retrieval".to_owned()))
 }
 
 /// The request's JSON document; an empty body is no document.
@@ -193,12 +240,24 @@ mod tests {
         Request::from_parts(parts, body)
     }
 
-    /// `request` with the body the context layer above would have read from it, too.
-    fn parsed(request: Request, body: &str) -> Request {
+    /// The context a request without one of its own is read under: the prefix and vocabulary of
+    /// the core context.
+    const CORE: &str = r#"{ "ngsi-ld": "https://uri.etsi.org/ngsi-ld/", "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/" }"#;
+
+    /// `request` with the body and the context the context layer above would have read from it, too.
+    fn parsed_under(request: Request, body: &str, context: &str) -> Request {
         let mut request = classified(request);
         request.extensions_mut().insert(RequestBody::read(body.as_bytes()).unwrap());
+        request
+            .extensions_mut()
+            .insert(RequestContextExtension(Arc::new(ResolvedContext::from_json(context).unwrap())));
 
         request
+    }
+
+    /// `request` with the body the context layer above would have read from it, under the core context.
+    fn parsed(request: Request, body: &str) -> Request {
+        parsed_under(request, body, CORE)
     }
 
     async fn serve(request: Request) -> (StatusCode, Seen) {
@@ -237,6 +296,46 @@ mod tests {
 
         let (_, seen) = run(Method::GET, "/ngsi-ld/v1/entities?type=Vehicle", "").await;
         assert_eq!(requested(&seen), Some(LinkedEntityRequest::NOTHING));
+    }
+
+    #[tokio::test]
+    async fn a_join_a_query_body_names_otherwise_is_refused() {
+        // A broker that reads the body as JSON-LD takes each of these for `join` or `joinLevel`,
+        // which nothing here would read.
+        let own_term = r#"{ "ngsi-ld": "https://uri.etsi.org/ngsi-ld/", "j": "https://uri.etsi.org/ngsi-ld/join" }"#;
+        for (body, context) in [
+            (r#"{ "type": "Query", "entities": [{"type": "Vehicle"}], "ngsi-ld:join": "flat" }"#, CORE),
+            (
+                r#"{ "type": "Query", "entities": [{"type": "Vehicle"}], "https://uri.etsi.org/ngsi-ld/join": "flat" }"#,
+                CORE,
+            ),
+            (r#"{ "type": "Query", "entities": [{"type": "Vehicle"}], "j": "flat" }"#, own_term),
+            (
+                r#"{ "type": "Query", "entities": [{"type": "Vehicle"}], "join": "inline", "ngsi-ld:hasJoinLevel": 2 }"#,
+                CORE,
+            ),
+        ] {
+            let request = Request::builder()
+                .method(Method::POST)
+                .uri("/ngsi-ld/v1/entityOperations/query")
+                .body(Body::from(body.to_owned()))
+                .unwrap();
+
+            let (status, seen) = serve(parsed_under(request, body, context)).await;
+
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(requested(&seen), None, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_member_named_like_a_join_but_meaning_something_else_is_read_as_it_is() {
+        const BODY: &str = r#"{ "type": "Query", "entities": [{"type": "Vehicle"}], "joined": "flat", "ngsi-ld:joinedAt": 1 }"#;
+
+        let (status, seen) = run(Method::POST, "/ngsi-ld/v1/entityOperations/query", BODY).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(mode(&seen), None);
     }
 
     #[tokio::test]
