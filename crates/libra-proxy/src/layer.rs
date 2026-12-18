@@ -15,7 +15,7 @@ use axum::{
     extract::{ConnectInfo, Request},
     response::{IntoResponse, Response},
 };
-use http::{Extensions, HeaderValue, Uri, header::HOST, uri::PathAndQuery};
+use http::{Extensions, HeaderValue, Uri, Version, header::HOST, uri::PathAndQuery};
 use libra_forwarding::{inbound_scheme::InboundScheme, trusted_proxies::TrustedProxies};
 use libra_problem_details::problem::Problem;
 use std::{
@@ -134,14 +134,22 @@ impl ProxyService {
         let version = parts.version;
         // The caller's `Host` names Libra, not the broker. Removing it lets the client write the
         // right one from the target URI; forwarding it would ask the broker to answer as Libra,
-        // which for a virtual-hosted broker means answering for the wrong site entirely.
-        let host = parts.headers.remove(HOST);
+        // which for a virtual-hosted broker means answering for the wrong site entirely. An HTTP/2
+        // request names Libra in `:authority` instead, which arrives as the URI's authority (RFC
+        // 9113 section 8.3.1).
+        let host = parts.headers.remove(HOST).or_else(|| authority(&parts.uri));
         let peer = peer_address(&parts.extensions);
 
         hop_by_hop::strip(&mut parts.headers, Direction::Request);
         forwarded::add_forwarded(&mut parts.headers, peer, &self.trusted, self.scheme, host);
         forwarded::add_via(&mut parts.headers, version, &self.via);
 
+        // The version belongs to the connection the request arrived on, not to the request: RFC
+        // 9110 section 2.5 has an intermediary send its own. The client speaks HTTP/1.1 to the
+        // broker unless TLS negotiated HTTP/2, and it refuses to send a request marked HTTP/2 over
+        // an HTTP/1.1 connection, so the caller's version would turn an HTTP/2 caller's every
+        // request into a bad gateway.
+        parts.version = Version::HTTP_11;
         parts.uri = target;
 
         debug!(target = %parts.uri, "forwarding to the broker");
@@ -204,6 +212,11 @@ impl ProxyService {
 /// hop saw, and an invented entry is worse than a missing one.
 fn peer_address(extensions: &Extensions) -> Option<IpAddr> {
     extensions.get::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip())
+}
+
+/// The authority a request's URI names, as a header value, for a request that carries no `Host`.
+fn authority(uri: &Uri) -> Option<HeaderValue> {
+    uri.authority().and_then(|authority| HeaderValue::from_str(authority.as_str()).ok())
 }
 
 #[cfg(test)]
@@ -443,6 +456,27 @@ mod tests {
         assert_eq!(seen.headers.get("x-forwarded-host").unwrap(), "evil.example");
         assert_eq!(seen.headers.get("forwarded").unwrap(), "for=203.0.113.7;host=evil.example");
         assert_eq!(seen.headers.get("x-real-ip").unwrap(), "203.0.113.7");
+    }
+
+    #[tokio::test]
+    async fn an_http2_request_reaches_a_broker_that_speaks_http11() {
+        // An HTTP/2 caller names Libra in `:authority`, which arrives as the URI's authority, and
+        // sends no `Host`. The wiremock broker speaks HTTP/1.1 alone.
+        let server = broker().await;
+        let mut forwarded = Request::builder()
+            .method(Method::GET)
+            .uri("http://libra.test/ngsi-ld/v1/entities")
+            .version(Version::HTTP_2)
+            .body(Body::empty())
+            .expect("a valid request");
+        forwarded.extensions_mut().insert(ConnectInfo(PEER));
+
+        let response = proxy(&server.uri()).oneshot(forwarded).await.expect("the proxy answers");
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let seen = recorded(&server).await;
+        assert_eq!(seen.headers.get(VIA).unwrap(), "2 gateway-a", "Via names the protocol the request arrived in");
+        assert_eq!(seen.headers.get("x-forwarded-host").unwrap(), "libra.test");
     }
 
     #[tokio::test]
