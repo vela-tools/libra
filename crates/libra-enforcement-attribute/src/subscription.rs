@@ -14,10 +14,24 @@
 //! into `notification.omit`. The deprecated `attributes` member is a synonym for `pick` and is
 //! treated as one.
 //!
+//! The projection reaches only the entity's own attributes: clause 4.21 can name an attribute or a
+//! linked entity's attribute, never a sub-attribute. In the normalized and concise representations a
+//! notification therefore still carries every sub-attribute of an attribute it keeps, such as a
+//! `location` inside `speed` under an omit of `location`. The simplified representation (clause
+//! 4.5.4) carries only the entity's own attributes, each as its bare value, so a subscription is
+//! accepted only when its `notification.format` asks for it. It is forwarded spelled `keyValues`,
+//! the synonym every broker reads: Scorpio 6.0.1 stores `simplified`, and any other value it does
+//! not know, and notifies in the normalized representation.
+//!
 //! The selectors that decide *which* entities trigger a notification are `q` (clause 4.9),
 //! `watchedAttributes`, and `geoQ` (clause 5.2.13). They are refused when they name a forbidden
 //! attribute, exactly as the query path refuses a `q` or `geoQ` that reads a hidden attribute:
 //! filtering on an attribute you cannot see still discloses it through which notifications arrive.
+//!
+//! All of this reads members by their names, and a broker that expands the body as JSON-LD reads
+//! them by what the names mean: Scorpio 6.0.1 stores `"format": "keyValues"` beside
+//! `"fmt": "normalized"` as both formats and notifies normalized. The context layer refuses a body
+//! that writes a member under another name than its NGSI-LD term before this module reads it.
 
 use crate::{
     error::FilterError,
@@ -27,25 +41,31 @@ use crate::{
 };
 use jstrict::{Value, object::Object};
 use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
+use libra_ngsi_ld_representation::representation::Representation;
 use libra_policy_model::attribute::{AttributeAction, CompiledAttributeRestriction};
 
 /// Narrows a subscription body to what the caller's attribute restriction allows.
 ///
 /// The notification projection is rewritten so the broker can only emit allowed attributes, and
-/// the subscription is refused if it triggers on an attribute the restriction hides.
+/// the subscription is refused if it triggers on an attribute the restriction hides, or if its
+/// notifications are not asked for in the simplified representation.
 ///
 /// # Errors
 ///
 /// Returns [`FilterError::AttributeDenied`] if a trigger names a forbidden attribute,
-/// [`FilterError::MalformedFilter`] if the `q` trigger does not parse, [`FilterError::NothingAllowed`]
-/// if the notification would be left projecting nothing the restriction allows,
+/// [`FilterError::MalformedFilter`] if the `q` trigger does not parse,
+/// [`FilterError::NotificationFormatRefused`] if the notifications are not asked for in the
+/// simplified representation, [`FilterError::NothingAllowed`] if the notification would be left
+/// projecting nothing the restriction allows,
 /// [`FilterError::Unresolvable`] if a name has no meaning under the request's context, and
-/// [`FilterError::MalformedBody`] if the subscription names a member read here more than once.
+/// [`FilterError::MalformedBody`] if the subscription is not one JSON object or names a member read
+/// here more than once.
 pub fn enforce(document: &mut Value, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<(), FilterError> {
     let Some(subscription) = document.as_object_mut() else {
-        // Not an object. The broker validates the subscription's shape; this layer only narrows the
-        // attributes a well-formed subscription would disclose.
-        return Ok(());
+        // A subscription is one object (clause 5.2.12). Anything else is nothing this layer can
+        // narrow, and a JSON-LD broker may still read a subscription out of it, such as the one
+        // node of an array.
+        return Err(FilterError::MalformedBody);
     };
 
     refuse_forbidden_triggers(subscription, restriction, context)?;
@@ -91,9 +111,27 @@ fn narrow_notification(subscription: &mut Object, restriction: &CompiledAttribut
         Some(Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => return Err(FilterError::MalformedBody),
     };
 
+    require_simplified(notification)?;
+
     match restriction.action() {
         AttributeAction::Omit => narrow_by_omission(notification, restriction, context),
         AttributeAction::Pick => narrow_by_selection(notification, restriction, context),
+    }
+}
+
+/// Refuses a notification that is not asked for in the simplified representation, and writes the
+/// one that is as `keyValues`.
+///
+/// Clause 5.2.14.1 takes `simplified` or its synonym `keyValues`. Anything else, an absent format
+/// included, is the normalized representation or a value a broker may read as it, and either carries
+/// sub-attributes the projection cannot reach.
+fn require_simplified(notification: &mut Object) -> Result<(), FilterError> {
+    match member(notification, "format")?.and_then(Value::as_str) {
+        Some("simplified" | "keyValues") => {
+            notification.insert("format".into(), Value::from(Representation::Simplified.as_token()));
+            Ok(())
+        }
+        _ => Err(FilterError::NotificationFormatRefused),
     }
 }
 
@@ -193,21 +231,20 @@ fn set_names(notification: &mut Object, key: &str, names: Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pointer::at;
+    use crate::{fixtures::with_core, pointer::at};
     use jstrict::json;
     use libra_jsonld_term_expansion::name::ExpandedIri;
     use pretty_assertions::assert_eq;
 
+    /// The caller's definitions, then the core context, as every request's context is composed.
     fn context() -> ResolvedContext {
-        ResolvedContext::from_json(
+        with_core(
             r#"{
-                "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
                 "speed": "https://uri.fiware.org/ns/data-models#speed",
                 "brand": "https://uri.fiware.org/ns/data-models#brand",
                 "location": "https://uri.etsi.org/ngsi-ld/location"
             }"#,
         )
-        .expect("the test context should process")
     }
 
     fn iri(term: &str) -> ExpandedIri {
@@ -233,7 +270,7 @@ mod tests {
         let mut document = json!({
             "type": "Subscription",
             "entities": [{ "type": "Vehicle" }],
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
@@ -246,11 +283,11 @@ mod tests {
         // JSON-LD 1.0 reads `urn:example:secret` as the term `urn` followed by `example:secret`, so
         // writing it into `omit` would hide a different attribute at a 1.0 broker.
         let restriction = CompiledAttributeRestriction::new(AttributeAction::Omit, vec![ExpandedIri::new("urn:example:secret")]);
-        let caller = ResolvedContext::from_json(r#"{"urn": "https://elsewhere.test/x"}"#).unwrap();
+        let caller = with_core(r#"{"urn": "https://elsewhere.test/x"}"#);
         let mut document = json!({
             "type": "Subscription",
             "entities": [{ "type": "Vehicle" }],
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert_eq!(enforce(&mut document, &restriction, &caller), Err(FilterError::Inexpressible));
@@ -260,7 +297,7 @@ mod tests {
     fn an_omit_restriction_merges_with_a_caller_supplied_omit() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "omit": ["speed"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "omit": ["speed"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
@@ -274,7 +311,7 @@ mod tests {
     fn an_omit_restriction_drops_a_hidden_attribute_from_a_caller_supplied_pick() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "pick": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "pick": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
@@ -286,7 +323,7 @@ mod tests {
     fn an_omit_restriction_refuses_a_pick_of_only_hidden_attributes() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "pick": ["location"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "pick": ["location"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert_eq!(enforce(&mut document, &omitting(&["location"]), &context()), Err(FilterError::NothingAllowed));
@@ -296,7 +333,7 @@ mod tests {
     fn a_pick_restriction_sets_the_notification_pick_when_the_caller_asked_for_everything() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &picking(&["speed", "brand"]), &context()).expect("it should narrow");
@@ -311,7 +348,7 @@ mod tests {
     fn a_pick_restriction_reduces_a_caller_supplied_pick_to_the_allowed_set() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "pick": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "pick": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &picking(&["speed"]), &context()).expect("it should narrow");
@@ -323,7 +360,7 @@ mod tests {
     fn a_pick_restriction_narrows_the_deprecated_attributes_member_into_pick() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "attributes": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "attributes": ["speed", "location"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &picking(&["speed"]), &context()).expect("it should narrow");
@@ -339,7 +376,7 @@ mod tests {
     fn a_pick_restriction_removes_a_caller_supplied_omit_that_cannot_bound_the_payload() {
         let mut document = json!({
             "type": "Subscription",
-            "notification": { "omit": ["speed"], "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "omit": ["speed"], "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &picking(&["speed", "brand"]), &context()).expect("it should narrow");
@@ -353,7 +390,7 @@ mod tests {
         let mut document = json!({
             "type": "Subscription",
             "watchedAttributes": ["location"],
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert_eq!(
@@ -369,7 +406,7 @@ mod tests {
         let mut document = json!({
             "type": "Subscription",
             "q": "location==%22here%22",
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert!(matches!(
@@ -383,7 +420,7 @@ mod tests {
         let mut document = json!({
             "type": "Subscription",
             "geoQ": { "georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [0, 0], "geoproperty": "location" },
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert!(matches!(
@@ -397,7 +434,7 @@ mod tests {
         let mut document = json!({
             "type": "Subscription",
             "geoQ": { "georel": "near;maxDistance==2000", "geometry": "Point", "coordinates": [0, 0] },
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         assert!(matches!(
@@ -407,10 +444,15 @@ mod tests {
     }
 
     #[test]
-    fn a_subscription_that_is_not_an_object_is_left_to_the_broker() {
-        let mut document = json!(["not", "a", "subscription"]);
-
-        assert_eq!(enforce(&mut document, &omitting(&["location"]), &context()), Ok(()));
+    fn a_subscription_that_is_not_an_object_is_refused() {
+        // A JSON-LD broker may read a subscription out of an array's one node, which nothing here
+        // would have narrowed.
+        for mut document in [
+            json!([{ "type": "Subscription", "notification": { "format": "normalized" } }]),
+            json!("a subscription"),
+        ] {
+            assert_eq!(enforce(&mut document, &omitting(&["location"]), &context()), Err(FilterError::MalformedBody));
+        }
     }
 
     #[test]
@@ -419,7 +461,7 @@ mod tests {
             "type": "Subscription",
             "entities": [{ "type": "Vehicle" }],
             "q": "speed>40",
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
@@ -433,8 +475,9 @@ mod tests {
         let repeated = [
             json!({ "type": "Subscription", "q": "speed>40", "q": "location!=null" }),
             json!({ "type": "Subscription", "watchedAttributes": ["speed"], "watchedAttributes": ["location"] }),
-            json!({ "type": "Subscription", "notification": { "pick": ["speed"], "pick": ["location"] } }),
+            json!({ "type": "Subscription", "notification": { "format": "keyValues", "pick": ["speed"], "pick": ["location"] } }),
             json!({ "type": "Subscription", "notification": {}, "notification": { "pick": ["location"] } }),
+            json!({ "type": "Subscription", "notification": { "format": "keyValues", "format": "normalized" } }),
         ];
 
         for mut document in repeated {
@@ -445,6 +488,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn a_member_read_here_in_a_shape_a_broker_reads_another_way_is_refused() {
         // A JSON-LD broker reads a one-element array, and an array nested in one, as the value it
@@ -458,7 +502,7 @@ mod tests {
             json!({ "type": "Subscription", "watchedAttributes": [["location"]] }),
             json!({ "type": "Subscription", "watchedAttributes": ["speed", { "@id": "location" }] }),
             json!({ "type": "Subscription", "notification": [{ "endpoint": { "uri": "http://sink.test" } }] }),
-            json!({ "type": "Subscription", "notification": { "omit": [["speed"]], "endpoint": { "uri": "http://sink.test" } } }),
+            json!({ "type": "Subscription", "notification": { "format": "keyValues", "omit": [["speed"]], "endpoint": { "uri": "http://sink.test" } } }),
         ];
 
         for mut document in shapes {
@@ -471,13 +515,59 @@ mod tests {
     }
 
     #[test]
+    fn a_notification_in_a_representation_that_carries_sub_attributes_is_refused() {
+        // An absent format is the normalized representation (clause 5.2.14.1), and a value the
+        // broker does not know may be read as it.
+        let formats = [
+            None,
+            Some(json!("normalized")),
+            Some(json!("concise")),
+            Some(json!("keyvalues")),
+            Some(json!(["keyValues"])),
+        ];
+
+        for format in formats {
+            for restriction in [omitting(&["location"]), picking(&["speed"])] {
+                let mut notification = json!({ "endpoint": { "uri": "http://sink.test" } });
+                if let (Some(format), Some(members)) = (format.clone(), notification.as_object_mut()) {
+                    members.insert("format".into(), format);
+                }
+                let mut document = json!({ "type": "Subscription", "entities": [{ "type": "Vehicle" }], "notification": notification });
+
+                assert_eq!(
+                    enforce(&mut document, &restriction, &context()),
+                    Err(FilterError::NotificationFormatRefused),
+                    "{format:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_simplified_notification_is_forwarded_as_key_values() {
+        for format in ["simplified", "keyValues"] {
+            for restriction in [omitting(&["location"]), picking(&["speed"])] {
+                let mut document = json!({
+                    "type": "Subscription",
+                    "entities": [{ "type": "Vehicle" }],
+                    "notification": { "format": format, "endpoint": { "uri": "http://sink.test" } }
+                });
+
+                enforce(&mut document, &restriction, &context()).expect("it should narrow");
+
+                assert_eq!(at(&document, "/notification/format").and_then(Value::as_str), Some("keyValues"), "{format}");
+            }
+        }
+    }
+
+    #[test]
     fn a_member_read_here_written_as_null_is_absent() {
         let mut document = json!({
             "type": "Subscription",
             "entities": [{ "type": "Vehicle" }],
             "q": null,
             "geoQ": null,
-            "notification": { "endpoint": { "uri": "http://sink.test" } }
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");

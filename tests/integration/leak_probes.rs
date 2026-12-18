@@ -55,7 +55,7 @@ attributes = ["location"]
         "id": "urn:ngsi-ld:Subscription:probe",
         "type": "Subscription",
         "entities": [ { "type": "Vehicle" } ],
-        "notification": { "attributes": ["location", "speed"], "endpoint": { "uri": "http://sink.test/notify" } }
+        "notification": { "format": "keyValues", "attributes": ["location", "speed"], "endpoint": { "uri": "http://sink.test/notify" } }
     });
 
     let response = proxy

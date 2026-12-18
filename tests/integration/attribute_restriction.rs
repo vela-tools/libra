@@ -136,6 +136,52 @@ fn an_attribute_written_under_a_release_1_0_restatement_stays_omitted() {
 }
 
 #[test]
+fn an_omitted_attribute_is_absent_where_it_is_a_sub_attribute() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let id = unique_id("Vehicle");
+    create(
+        &stack,
+        Some(TENANT),
+        &json!({
+            "@context": SEED_CONTEXT,
+            "id": id,
+            "type": "Vehicle",
+            "speed": { "type": "Property", "value": 42,
+                "accuracy": { "type": "Property", "value": 0.9 },
+                "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [0.0, 0.0] } } }
+        }),
+    );
+    let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"location\"]");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
+
+    // A Property of `speed` is an attribute too, in the normalized representation and the concise
+    // one alike.
+    for options in ["", "?options=concise"] {
+        let response = proxy
+            .get(&format!("/ngsi-ld/v1/entities/{id}{options}"))
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+
+        assert_eq!(response.status(), StatusCode::OK, "{options}");
+        let body = response.text().unwrap_or_default();
+        assert!(body.contains("accuracy"), "a sub-attribute the policy allows should still be there: {body}");
+        assert!(!body.contains("location"), "the omitted sub-attribute reached the caller: {body}");
+    }
+
+    // Filtering on it would disclose, through which entities come back, what the answer withholds.
+    let response = proxy
+        .get("/ngsi-ld/v1/entities?type=Vehicle&q=speed.location!=null")
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[test]
 fn a_pick_list_removes_everything_else() {
     let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
     let id = seed_vehicle(&stack);

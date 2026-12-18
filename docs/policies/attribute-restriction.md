@@ -21,6 +21,14 @@ A read of `urn:example:Vehicle:1` under an `omit` of `location`:
 - The `attrs` parameter, when the caller sent one, keeps the names the policy allows and is forwarded narrowed.
 - The response body has `location` removed from every entity, at every level, whatever the broker did with the narrowing.
 
+## A sub-attribute is an attribute
+
+NGSI-LD lets an attribute carry Properties and Relationships of its own, and those can carry more. Each of them is an attribute, and the restriction judges it by its name, as it judges the attributes of the entity. Under an `omit` of `location`, a `location` inside `speed` is removed along with every other `location`. Under a `pick`, a sub-attribute the list does not name is removed from the attribute that carries it.
+
+The members NGSI-LD defines for an attribute are not sub-attributes. They describe the attribute and stay with it: its value, its `type`, `datasetId`, `instanceId`, `observedAt`, `unitCode`, `valueType`, `objectType`, `lang`, `createdAt`, `modifiedAt`, `deletedAt` and `expiresAt`. In a temporal answer that gives an attribute's values as a series, the series is its values too: `values`, `objects` and the other series of the simplified temporal representation, and one per aggregation method in an aggregated answer.
+
+A value is data, not attributes. No key inside a value is removed, even one that shares a name with a restricted attribute. The concise and simplified representations write an attribute without sub-attributes as its bare value. So an object under an attribute's name is read as the attribute's value, unless it holds a value member such as `value` or `object`, or carries an attribute type such as `Property`.
+
 ## Filtering on a forbidden attribute is refused
 
 A request that *filters* on a forbidden attribute is refused with `403`, wherever the filter is written. Filtering by an attribute you cannot see still reveals its values, through which entities come back. Ask `q=location=="Downtown"`, and the set of entities returned is a reading of `location` for every vehicle in the fleet.
@@ -28,6 +36,7 @@ A request that *filters* on a forbidden attribute is refused with `403`, whereve
 Every channel that filters counts:
 
 - `q`, including the operator-free existence form `q=location`, which a parser that only recognises a name beside an operator would miss.
+- A sub-attribute path in `q`. `q=speed.location!=null` reads the `location` inside `speed`, so it needs both `speed` and `location`. A member that describes an attribute, as in `q=speed.observedAt>2026-01-01T00:00:00Z`, needs only `speed`.
 - `geoproperty`, and a geospatial query that names none. `location` is then the default that the query is about.
 - `orderBy` naming a forbidden attribute. The order of the answer discloses the values it ranked by.
 - The same selectors written in a `POST /entityOperations/query` body. The specification provides that body for queries too long for a URL.
@@ -51,6 +60,20 @@ Under `application/geo+json`, an entity is a GeoJSON Feature. The geoproperty ap
 
 The same holds for a linked entity in a join answer. Its attributes are filtered as any entity's are. See [linked entity retrieval](linked-entity-retrieval.md) for what a join does under a restriction.
 
+## A subscription is narrowed, and notified in the simplified representation
+
+A subscription's notifications go from the broker straight to the subscriber's endpoint. They never pass back through Libra, so no answer filter reaches them. The subscription is narrowed when it is created instead:
+
+- Under an `omit`, the hidden attributes are added to `notification.omit`, and a `notification.pick` keeps only the allowed names.
+- Under a `pick`, `notification.pick` is set to the allowed attributes, or to the allowed part of what the subscriber asked for.
+- A subscription that filters on a hidden attribute, in `q`, `watchedAttributes` or `geoQ`, is refused with `403`, as a query is.
+
+That projection reaches only the entity's own attributes. NGSI-LD gives it no way to name a sub-attribute, so a normalized or concise notification would still deliver a `location` inside `speed`. The simplified representation writes each attribute as its bare value, without sub-attributes. A subscription is therefore accepted only when its `notification.format` is `simplified` or `keyValues`. Any other format is refused with `403`, and so is a subscription that names none, because its notifications would be normalized. An accepted subscription is forwarded with `"format": "keyValues"`. That is the spelling every broker reads, and a broker that doesn't know `simplified` may store it and notify in the normalized representation.
+
+A second spelling of `format`, such as `ngsi-ld:format`, never reaches the broker beside the one Libra judged: a member written under another name than its NGSI-LD term is refused with `400` in every body, see [broker parity](../reference/jsonld-broker-parity.md#a-member-has-every-name-its-iri-has). A subscription body that is not one JSON object, such as an array holding the subscription, is refused with `400` too.
+
+The subscriber receives values only, without `observedAt`, `unitCode` or the other members that describe an attribute. A subscription that needs them has to be created by a caller without an attribute restriction. Linked entity retrieval in a notification is refused, see [linked entity retrieval](linked-entity-retrieval.md).
+
 ## A write naming a forbidden attribute is refused
 
 A create, update or merge whose payload names a forbidden attribute is refused with `403`.
@@ -70,6 +93,11 @@ attributes = ["location"]
 | `GET /entities?type=Vehicle&attrs=speed` | forwarded as asked; the answer has no `location` in it either way |
 | `GET /entities?type=Vehicle&q=location=="Downtown"` | `403`: the filter reads a hidden attribute |
 | `GET /entities?type=Vehicle&q=speed>50` | forwarded; entities whose `location` is anywhere come back, without their `location` |
+| `GET /entities/urn:example:Vehicle:1` whose `speed` carries a `location` of its own | forwarded; `speed` comes back without its `location` |
+| `GET /entities?type=Vehicle&q=speed.location!=null` | `403`: the filter reads a hidden sub-attribute |
 | `POST /entityOperations/query` with a `geoQ` that names no `geoproperty` | `403`: the query is about the default, `location` |
+| `POST /subscriptions` naming no `notification.format` | `403`: a normalized notification would deliver the `location` inside `speed` |
+| `POST /subscriptions` with `"format": "simplified"` | forwarded with `"format": "keyValues"` and `location` added to `notification.omit` |
+| `POST /subscriptions` with `"format": "keyValues"` and `"ngsi-ld:format": "normalized"` | `400`: a broker reading the body as JSON-LD would take both formats |
 | `PATCH` with a `location` member | `403` |
 | `DELETE /entities?type=Vehicle&keep=speed` | `403`: a purge deletes what the caller cannot see |

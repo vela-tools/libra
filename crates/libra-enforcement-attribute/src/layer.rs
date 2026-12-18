@@ -211,6 +211,7 @@ fn filter_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::with_core;
     use axum::body::Body;
     use http::{
         Method,
@@ -232,17 +233,15 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
     use tower::util::BoxCloneService;
 
+    /// The caller's definitions, then the core context, as the context layer composes every
+    /// request's context.
     fn context() -> Arc<ResolvedContext> {
-        Arc::new(
-            ResolvedContext::from_json(
-                r#"{
-                    "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
-                    "speed": "https://uri.fiware.org/ns/data-models#speed",
-                    "location": "https://uri.etsi.org/ngsi-ld/location"
-                }"#,
-            )
-            .expect("the test context should process"),
-        )
+        Arc::new(with_core(
+            r#"{
+                "speed": "https://uri.fiware.org/ns/data-models#speed",
+                "location": "https://uri.etsi.org/ngsi-ld/location"
+            }"#,
+        ))
     }
 
     fn iri(term: &str) -> ExpandedIri {
@@ -404,6 +403,31 @@ mod tests {
 
         assert!(body.contains("speed"), "{body}");
         assert!(!body.contains("location"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_omitted_attribute_is_removed_from_inside_an_allowed_one() {
+        // NGSI-LD lets a Property carry Properties of its own. The `location` inside `speed` is an
+        // attribute the policy hides, and it is removed where the top-level one would be.
+        const NESTED: &str =
+            r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","value":1,"location":{"type":"Property","value":"leak"}}}"#;
+
+        let response = run(
+            request(
+                Method::GET,
+                "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1",
+                Some(decision(AttributeAction::Omit, &["location"])),
+                "",
+            ),
+            upstream(&Seen::default(), "application/ld+json", NESTED, false),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","value":1}}"#
+        );
     }
 
     #[tokio::test]
@@ -738,6 +762,24 @@ mod tests {
         assert_eq!(body[0]["isParked"]["entity"]["name"]["value"], "Downtown");
         assert_eq!(body[0]["isParked"]["entity"].get("location"), None);
         assert_eq!(body[0]["isParked"]["entity"]["operator"]["entity"], parking(false));
+    }
+
+    #[tokio::test]
+    async fn a_linked_entity_loses_an_omitted_sub_attribute_too() {
+        let mut linked = parking(false);
+        linked["name"]["location"] = json!({ "type": "GeoProperty", "value": { "type": "Point", "coordinates": [13.4, 52.5] } });
+        let answer = json!([{ "id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle",
+            "isParked": { "type": "Relationship", "object": "urn:ngsi-ld:OffStreetParking:P1", "entity": linked } }]);
+
+        let (_, body) = joined(
+            "/ngsi-ld/v1/entities?type=Vehicle&join=inline",
+            decision(AttributeAction::Omit, &["location"]),
+            "application/json",
+            &answer,
+        )
+        .await;
+
+        assert_eq!(body[0]["isParked"]["entity"], parking(false));
     }
 
     /// The count of names removed that the debug log reports for one filtered answer.
@@ -1320,7 +1362,7 @@ mod tests {
                 Method::POST,
                 "/ngsi-ld/v1/subscriptions",
                 Some(decision(AttributeAction::Pick, &["speed"])),
-                r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"endpoint":{"uri":"http://sink.test"}}}"#,
+                r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"format":"simplified","endpoint":{"uri":"http://sink.test"}}}"#,
             ),
             upstream(&seen, "application/json", ENTITY, false),
         )
@@ -1329,6 +1371,25 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let (forwarded, _) = seen.body();
         assert_eq!(forwarded["notification"]["pick"], json!(["speed"]), "{forwarded}");
+        assert_eq!(forwarded["notification"]["format"], json!("keyValues"), "{forwarded}");
+    }
+
+    #[tokio::test]
+    async fn a_subscription_notifying_sub_attributes_is_refused_before_the_broker() {
+        // NGSI-LD 4.21: the projection Libra writes reaches only the entity's own attributes, so a
+        // normalized or concise notification would carry a hidden sub-attribute to the endpoint.
+        for body in [
+            r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"endpoint":{"uri":"http://sink.test"}}}"#,
+            r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"format":"normalized","endpoint":{"uri":"http://sink.test"}}}"#,
+            r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"format":"concise","endpoint":{"uri":"http://sink.test"}}}"#,
+        ] {
+            for action in [AttributeAction::Omit, AttributeAction::Pick] {
+                let (status, seen) = refused(Method::POST, "/ngsi-ld/v1/subscriptions", decision(action, &["location"]), body).await;
+
+                assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+                assert_eq!(seen.uri(), "", "{body}");
+            }
+        }
     }
 
     #[tokio::test]

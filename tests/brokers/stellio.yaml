@@ -41,6 +41,8 @@ x-tenants: &tenants
       {"name": "csource-sub-scope", "dbSchema": "csource_sub_scope"},
       {"name": "hosted-context", "dbSchema": "hosted_context"},
       {"name": "sub-attr", "dbSchema": "sub_attr"},
+      {"name": "sub-attr-format", "dbSchema": "sub_attr_format"},
+      {"name": "sub-attr-alias", "dbSchema": "sub_attr_alias"},
       {"name": "sub-scope", "dbSchema": "sub_scope"},
       {"name": "sub-scope-comma", "dbSchema": "sub_scope_comma"},
       {"name": "sub-type", "dbSchema": "sub_type"},

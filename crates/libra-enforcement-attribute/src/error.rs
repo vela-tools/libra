@@ -72,6 +72,15 @@ pub enum FilterError {
     #[error("existing subscriptions may not be read, changed or deleted under an attribute restriction")]
     SubscriptionsRefused,
 
+    /// A subscription asks for its notifications in a representation that carries sub-attributes.
+    ///
+    /// A notification goes from the broker straight to the subscriber's endpoint, and its projection
+    /// (NGSI-LD clause 4.21) reaches only the entity's own attributes. Only the simplified
+    /// representation (clause 4.5.4), which writes each attribute as its bare value, keeps a hidden
+    /// sub-attribute out of it.
+    #[error("a subscription under an attribute restriction must ask for notifications in the simplified (keyValues) format")]
+    NotificationFormatRefused,
+
     /// The request deletes or replaces whole entities, which takes every attribute with it,
     /// including the ones the restriction hides from the caller.
     #[error("deleting or replacing a whole entity is not allowed under an attribute restriction")]
@@ -165,6 +174,7 @@ impl FilterError {
             | Self::EntityMapDenied
             | Self::ContextSourceSubscriptionDenied
             | Self::SubscriptionsRefused
+            | Self::NotificationFormatRefused
             | Self::WholeEntityRefused
             | Self::RegistrationDenied
             | Self::LinkedEntity(LinkedEntityError::Refused(_)) => Problem::Forbidden(self.to_string()),

@@ -304,7 +304,10 @@ pub fn all() -> Vec<Route> {
             "/ngsi-ld/v1/subscriptions",
             Some(json(SUBSCRIPTION)),
             OBJECT,
-            restricted!(scope: F, entity_type: F, time: F, attribute: F, aggregation: FORBIDDEN),
+            // The body names no notification format, so its notifications would be normalized, and
+            // carry sub-attributes no projection reaches. Under an attribute restriction only
+            // simplified notifications are forwarded.
+            restricted!(scope: F, entity_type: F, time: F, attribute: FORBIDDEN, aggregation: FORBIDDEN),
         ),
         route(
             "6.10.3.2",

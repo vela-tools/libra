@@ -8,10 +8,11 @@
 
 use crate::{
     error::FilterError,
+    names::describes_attribute,
     request::{allows, check_attribute},
 };
 use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
-use libra_ngsi_ld_query::{filter::Filter, ordering::Ordering, parameter_name::ParameterName, parameters::QueryParameters};
+use libra_ngsi_ld_query::{filter::Filter, ordering::Ordering, parameter_name::ParameterName, parameters::QueryParameters, query_attribute::QueryAttribute};
 use libra_policy_model::attribute::CompiledAttributeRestriction;
 
 /// The attribute a geospatial query filters on when it names none.
@@ -79,6 +80,11 @@ fn geoproperty_filtered_on(parameters: &QueryParameters) -> Option<Term> {
 /// just as the queried entity's own do. The `Type,Type:` prefix names entity types, not
 /// attributes, and is not this restriction's to judge.
 ///
+/// A dotted path reads below the attribute it starts at, and each sub-attribute it names is an
+/// attribute the answer withholds where the policy does: `speed.location` reads the `location`
+/// inside `speed`. A member NGSI-LD defines for an attribute, as in `speed.observedAt`, is not a
+/// sub-attribute, and goes with the attribute in front of it.
+///
 /// # Errors
 ///
 /// Returns [`FilterError::MalformedFilter`] if the expression does not parse, and
@@ -87,7 +93,7 @@ pub(crate) fn check_filter_names(expression: &str, restriction: &CompiledAttribu
     let filter = Filter::parse(expression).map_err(|error| FilterError::MalformedFilter { reason: error.to_string() })?;
 
     for attribute in filter.attributes() {
-        for name in attribute.attribute_names() {
+        for name in attribute.attribute_names().into_iter().chain(sub_attributes(attribute)) {
             if !allows(restriction, name, context)? {
                 // Cloned because the error owns the name while the caller's value is only borrowed.
                 return Err(FilterError::AttributeDenied { attribute: name.clone() });
@@ -96,6 +102,19 @@ pub(crate) fn check_filter_names(expression: &str, restriction: &CompiledAttribu
     }
 
     Ok(())
+}
+
+/// The sub-attributes a `q` path reads below the attribute its final path starts at.
+fn sub_attributes(attribute: &QueryAttribute) -> impl Iterator<Item = &Term> {
+    let mut current = attribute;
+    let path = loop {
+        match current {
+            QueryAttribute::Value(path) => break path,
+            QueryAttribute::Linked(linked) => current = linked.target(),
+        }
+    };
+
+    path.segments().iter().skip(1).filter(|name| !describes_attribute(name.as_str()))
 }
 
 /// Refuses an `orderBy` that ranks by an attribute the policy does not allow.
@@ -212,10 +231,27 @@ mod tests {
         assert!(matches!(refused, Err(FilterError::AttributeDenied { .. })), "{refused:?}");
     }
     #[test]
-    fn a_sub_attribute_is_checked_at_its_root() {
-        // `location.observedAt` reads `location`. The policy is written about attributes, so the
-        // root is what it governs.
+    fn a_member_that_describes_an_attribute_is_checked_with_the_attribute() {
+        // `location.observedAt` reads when `location` was observed, which is `location`'s to allow.
         assert!(check_filters(&query("q=location.observedAt>2026-01-01T00:00:00Z"), &omitting(&["location"]), &context()).is_err());
+        assert_eq!(
+            check_filters(&query("q=speed.observedAt>2026-01-01T00:00:00Z"), &picking(&["speed"]), &context()),
+            Ok(())
+        );
+    }
+    #[test]
+    fn a_hidden_sub_attribute_is_refused_wherever_the_path_reads_it() {
+        // The answer withholds the `location` inside `speed`, so a filter on it would disclose
+        // through which entities come back what the answer withholds.
+        assert_eq!(
+            check_filters(&query("q=speed.location==%22Downtown%22"), &omitting(&["location"]), &context()),
+            Err(FilterError::AttributeDenied {
+                attribute: Term::new("location")
+            })
+        );
+        assert!(check_filters(&query("q=speed.accuracy>0.5"), &picking(&["speed"]), &context()).is_err());
+        assert!(check_filters(&query("q=isParked{speed.location}==%22x%22"), &omitting(&["location"]), &context()).is_err());
+        assert_eq!(check_filters(&query("q=speed.accuracy>0.5"), &omitting(&["location"]), &context()), Ok(()));
     }
     #[test]
     fn a_q_expression_that_cannot_be_parsed_is_refused() {

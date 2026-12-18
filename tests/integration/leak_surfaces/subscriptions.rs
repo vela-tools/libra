@@ -21,36 +21,18 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// An attribute-restricted caller creating a subscription has the subscription narrowed so the
-/// broker omits the hidden attribute when delivering notifications out of band.
+/// broker omits the hidden attribute when delivering notifications out of band. The notifications
+/// are simplified, so the hidden attribute is not delivered as a sub-attribute either.
 #[test]
 fn a_restricted_caller_cannot_subscribe_past_an_attribute_restriction() {
     let stack = require_stack!(group::SUBSCRIPTIONS);
     let tenant = stack.own_tenant("sub-attr");
     let sink = NotificationSink::start();
 
-    let policies = format!(
-        r#"
-[[policy]]
-id = "write-omit-brand"
-priority = 100
-
-[policy.condition]
-resources = ["entities", "temporal", "discovery", "subscriptions", "registrations", "registration-subscriptions", "entity-maps", "contexts"]
-users = ["writer"]
-tenants = ["{tenant}"]
-operations = ["read", "write"]
-
-[policy.access]
-effect = "allow"
-
-[policy.access.attribute]
-action = "omit"
-attributes = ["brand"]
-"#
-    );
-
-    let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
-    let sub_response = subscribe(&proxy, &tenant, &token("writer"), "Vehicle", &sink.endpoint_uri());
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &omit_brand_policies(&tenant)));
+    let mut asked = subscription("Vehicle", &sink.endpoint_uri());
+    asked["notification"]["format"] = json!("simplified");
+    let sub_response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
     if stack.kind == BrokerKind::OrionLd {
         // Libra narrows the notification with `notification.omit`, which Orion-LD refuses, so no
         // subscription is created and nothing is notified.
@@ -74,7 +56,7 @@ attributes = ["brand"]
         "id": entity_id,
         "type": "Vehicle",
         "brand": { "type": "Property", "value": "Volvo" },
-        "speed": { "type": "Property", "value": 75 }
+        "speed": { "type": "Property", "value": 75, "brand": { "type": "Property", "value": "Saab" } }
     });
 
     create(&stack, Some(&tenant), &entity);
@@ -89,14 +71,123 @@ attributes = ["brand"]
         .and_then(|items| items.first())
         .expect("notification should contain entity data");
 
-    assert!(
-        data.get("speed").is_some(),
-        "allowed attribute 'speed' must be present in notification: {notification}"
+    assert_eq!(
+        data.get("speed"),
+        Some(&json!(75)),
+        "allowed attribute 'speed' must be present in notification, as its value alone: {notification}"
     );
     assert!(
         data.get("brand").is_none(),
         "omitted attribute 'brand' must not be disclosed in out-of-band notification: {notification}"
     );
+    let delivered = notification.to_string();
+    assert!(
+        !delivered.contains("Volvo") && !delivered.contains("Saab"),
+        "no value of 'brand', at any level, may reach the endpoint: {notification}"
+    );
+}
+
+/// A notification in the normalized or concise representation would carry the sub-attributes of
+/// every attribute it keeps, which no projection can remove, so such a subscription is refused
+/// under an attribute restriction and never reaches the broker.
+#[test]
+fn a_restricted_caller_cannot_subscribe_to_notifications_that_carry_sub_attributes() {
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr-format");
+    let sink = NotificationSink::start();
+
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &omit_brand_policies(&tenant)));
+    for format in [None, Some("normalized"), Some("concise")] {
+        let mut asked = subscription("Vehicle", &sink.endpoint_uri());
+        if let Some(format) = format {
+            asked["notification"]["format"] = json!(format);
+        }
+        let response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{format:?}");
+    }
+
+    let entity = json!({
+        "@context": SEED_CONTEXT,
+        "id": unique_id("Vehicle"),
+        "type": "Vehicle",
+        "speed": { "type": "Property", "value": 75, "brand": { "type": "Property", "value": "Saab" } }
+    });
+    create(&stack, Some(&tenant), &entity);
+
+    let notification = sink.wait_for_notification(Duration::from_secs(3));
+    assert!(notification.is_none(), "a refused subscription must not notify: {notification:?}");
+}
+
+/// A broker that expands a subscription as JSON-LD reads a member written under another name as the
+/// member it means: Scorpio 6.0.1 stores `"fmt": "normalized"` beside `"format": "simplified"` as
+/// both, and a second `ngsi-ld:notification` as a second notification without the projection. Each
+/// such body is refused, and nothing is notified.
+#[test]
+fn a_restricted_caller_cannot_subscribe_under_another_name_for_a_member() {
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr-alias");
+    let sink = NotificationSink::start();
+
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &omit_brand_policies(&tenant)));
+    let format_iri = "https://uri.etsi.org/ngsi-ld/format";
+    let aliases = [
+        json!({ "ngsi-ld:format": "normalized" }),
+        json!({ format_iri: "normalized" }),
+        json!({ "fmt": "normalized" }),
+    ];
+    for (index, alias) in aliases.into_iter().enumerate() {
+        let mut asked = subscription("Vehicle", &sink.endpoint_uri());
+        asked["notification"]["format"] = json!("simplified");
+        if index == 2 {
+            asked["@context"] = json!([{ "fmt": format_iri }, "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld"]);
+        }
+        if let (Some(notification), Some(alias)) = (asked["notification"].as_object_mut(), alias.as_object()) {
+            notification.extend(alias.clone());
+        }
+        let response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{asked}");
+    }
+
+    let mut doubled = subscription("Vehicle", &sink.endpoint_uri());
+    doubled["notification"]["format"] = json!("simplified");
+    doubled["ngsi-ld:notification"] = json!({ "format": "normalized", "endpoint": { "uri": sink.endpoint_uri(), "accept": "application/json" } });
+    let response = post_subscription(&proxy, &tenant, &token("writer"), &doubled);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{doubled}");
+
+    let entity = json!({
+        "@context": SEED_CONTEXT,
+        "id": unique_id("Vehicle"),
+        "type": "Vehicle",
+        "speed": { "type": "Property", "value": 75, "brand": { "type": "Property", "value": "Saab" } }
+    });
+    create(&stack, Some(&tenant), &entity);
+
+    let notification = sink.wait_for_notification(Duration::from_secs(3));
+    assert!(notification.is_none(), "a refused subscription must not notify: {notification:?}");
+}
+
+/// The writer may read and write in `tenant`, everything but `brand`.
+fn omit_brand_policies(tenant: &str) -> String {
+    format!(
+        r#"
+[[policy]]
+id = "write-omit-brand"
+priority = 100
+
+[policy.condition]
+resources = ["entities", "temporal", "discovery", "subscriptions", "registrations", "registration-subscriptions", "entity-maps", "contexts"]
+users = ["writer"]
+tenants = ["{tenant}"]
+operations = ["read", "write"]
+
+[policy.access]
+effect = "allow"
+
+[policy.access.attribute]
+action = "omit"
+attributes = ["brand"]
+"#
+    )
 }
 
 /// A scope-restricted caller has their restriction injected into the subscription's `scopeQ`, so the
