@@ -2992,6 +2992,7 @@ dependencies = [
  "libra-fetched-body",
  "libra-json-body",
  "libra-jsonld-term-expansion",
+ "libra-test-harness",
  "mediatype",
  "moka",
  "percent-encoding",

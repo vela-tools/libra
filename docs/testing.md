@@ -70,13 +70,13 @@ Three tests at the root of the repository check the workspace, not a single crat
 
 ## Broker parity harness
 
-`crates/libra-jsonld-context/tests/broker_parity.rs` checks Libra's JSON-LD context rules (what a caller-supplied context does to a term, what an undefined term expands to, which context channels a request may use) against a live broker. Those rules were established by probing a broker and are only worth anything while they stay true, so a broker upgrade that changes one of them must fail this harness. It skips unless `LIBRA_PARITY_BROKER` names a broker:
+`crates/libra-jsonld-context/tests/broker_parity.rs` checks Libra's JSON-LD context rules (what a caller-supplied context does to a term, what an undefined term expands to, which context channels a request may use) against a live broker. Those rules were established by probing a broker and are only worth anything while they stay true, so a broker upgrade that changes one of them must fail this harness. It runs against the same broker the integration suite names, reports each check to the broker support matrix, and skips unless that broker is configured:
 
 ```sh
-LIBRA_PARITY_BROKER=http://localhost:9090 cargo test -p libra-jsonld-context --test broker_parity
+LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio cargo test -p libra-jsonld-context --test broker_parity
 ```
 
-CI sets the variable, and runs the harness in each broker's job. Its expectations were observed on Scorpio, so on another broker each failure is first a question about whether that broker gives a term the meaning Libra does.
+CI sets the variables, and runs the harness in each broker's job. Its expectations were observed on Scorpio; where a broker departs in a way a caller still sees, the harness records the departure to the support matrix rather than failing, so on another broker a hard failure is first a question about whether that broker gives a term the meaning Libra does.
 
 ## Fuzz targets
 
