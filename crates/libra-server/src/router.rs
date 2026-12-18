@@ -22,6 +22,7 @@ use libra_enforcement_scope::layer::ScopeEnforcementLayer;
 use libra_enforcement_time::layer::TimeEnforcementLayer;
 use libra_enforcement_type::layer::TypeEnforcementLayer;
 use libra_hardening::{
+    head::HeadAsGetLayer,
     identity_headers::IdentityHeaderStripLayer,
     in_flight::InFlightLimitLayer,
     method_override::MethodOverrideRefusalLayer,
@@ -66,7 +67,8 @@ fn enforcement(config: &Config, upstream: ProxyService, layers: EnforcementLayer
     let core = BoxCloneSyncService::new(
         ServiceBuilder::new()
             // A registration reader who may not write registrations is not shown what a
-            // registration carries for its source.
+            // registration carries for its source, and a caller who could not read every
+            // registration is not shown the broker's warnings, which name them.
             .layer(RegistrationDisclosureLayer::new(config.payload.max_body_size_bytes))
             // Each of these narrows the request under the decision above, and refuses what the
             // decision does not cover.
@@ -91,6 +93,12 @@ pub fn build(config: &Config, request_path: &RequestPath, upstream: ProxyService
         // Outermost, above everything that can refuse, so a 401, a 403 or a 413 is recorded as well
         // as a success. The layers below tell it who the caller was through the slot it inserts.
         .layer(AuditLayer::new())
+        // Below audit, which records the method the caller sent, and above everything else, so no
+        // layer below meets a HEAD. It travels on as a GET, and every layer that judges an answer by
+        // its body, as a withheld registration becomes a 404, judges the answer the HEAD describes.
+        // Forwarded as itself, it would come back with no body to judge, and its status and headers
+        // would tell the caller what the GET withholds.
+        .layer(HeadAsGetLayer::new())
         // Everything below may refuse by returning an error, and this is what turns one into an
         // RFC 9457 response. Nothing below has to know how a refusal is rendered.
         .layer(ErrorHandlerLayer::new())

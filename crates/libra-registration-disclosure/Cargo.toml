@@ -1,6 +1,6 @@
 [package]
 name = "libra-registration-disclosure"
-description = "Withholds what a context source registration carries for its source from readers who may not write registrations"
+description = "Withholds what an answer discloses about context source registrations: their source information from readers who may not write them, and the broker's warnings from callers who may not read every registration"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

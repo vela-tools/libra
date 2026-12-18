@@ -101,6 +101,7 @@ fn an_unrestricted_response_keeps_broker_compression() {
         content_type: "application/json".to_owned(),
         content_encoding: Some("gzip".to_owned()),
         body: canned_body.to_owned(),
+        headers: Vec::new(),
     });
 
     let settings = ProxySettings {

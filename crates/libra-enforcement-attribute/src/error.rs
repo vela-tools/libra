@@ -117,9 +117,10 @@ pub enum FilterError {
     /// A context source registration retrieved by identifier registers no attribute the policy
     /// allows, or the broker does not hold it.
     ///
-    /// Both answer alike, with what the broker says of an identifier it does not hold (NGSI-LD
-    /// clause 5.7.1). A refusal that differed from the broker's own 404 would tell the caller which
-    /// registrations exist outside what the restriction lets them see.
+    /// Both answer alike, with this 404 (NGSI-LD clause 5.7.1), which takes the place of the
+    /// broker's own for an identifier it does not hold. An answer that differed, in its body or its
+    /// headers as much as in its status, would tell the caller which registrations exist outside
+    /// what the restriction lets them see.
     #[error("'{id}' was not found")]
     Withheld {
         /// The identifier the request addressed.

@@ -1,4 +1,4 @@
-//! Withholds what a context source registration carries for its source.
+//! Withholds what an answer discloses about context source registrations.
 //!
 //! The authorization layer decides, for every registration read, whether the caller could also have
 //! written registrations, and records the answer as a [`RegistrationDisclosure`]. This layer reads
@@ -6,15 +6,22 @@
 //! registration of the answer, in listings and in retrievals alike. A registration read that reaches
 //! this layer without that answer is refused: showing the registrations whole would be the
 //! fail-open reading of a wiring fault.
+//!
+//! An answer to any request can also name a registration in an `NGSILD-Warning` header, which a
+//! broker adds when a context source it forwarded a retrieval to failed, or when it answered from
+//! that source's cache (clause 6.3.17). The authorization layer records, as a
+//! [`WarningDisclosure`], whether this caller could read any registration of the tenant whole. A
+//! caller who could not is answered without the header, and so is a request that reaches this layer
+//! without that answer.
 
 use axum::{
     extract::Request,
     response::{IntoResponse, Response},
 };
-use http::header::ACCEPT_ENCODING;
+use http::{HeaderName, header::ACCEPT_ENCODING};
 use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_registration::source_info::withhold_source_info;
-use libra_policy_engine::registration_disclosure::RegistrationDisclosure;
+use libra_policy_engine::registration_disclosure::{RegistrationDisclosure, WarningDisclosure};
 use libra_problem_details::problem::Problem;
 use libra_response_json::{error::RewriteError, rewrite::rewrite};
 use std::{
@@ -25,6 +32,10 @@ use std::{
 };
 use tower::{Layer, Service, ServiceExt};
 use tracing::warn;
+
+/// The header a broker reports trouble with a distributed retrieval in, naming the registration
+/// whose source caused it (NGSI-LD clause 6.3.17).
+const WARNING: HeaderName = HeaderName::from_static("ngsild-warning");
 
 /// Applies the [`RegistrationDisclosure`] the authorization layer recorded.
 #[derive(Debug, Clone, Copy)]
@@ -95,13 +106,19 @@ where
                 // every registration read of this caller into a 502.
                 request.headers_mut().remove(ACCEPT_ENCODING);
             }
+            let warnings_shown = request.extensions().get::<WarningDisclosure>() == Some(&WarningDisclosure::Shown);
 
             let response = inner.oneshot(request).await?;
 
-            Ok(match plan {
+            let mut response = match plan {
                 Plan::Forward => response,
                 Plan::Withhold => withhold(response, max_body_bytes).await,
-            })
+            };
+            if !warnings_shown {
+                response.headers_mut().remove(WARNING);
+            }
+
+            Ok(response)
         })
     }
 }
@@ -270,5 +287,76 @@ mod tests {
         let (_, body) = run(Method::POST, "/ngsi-ld/v1/csourceRegistrations", None).await;
 
         assert_eq!(body, ANSWER);
+    }
+
+    /// The two warnings the broker stand-in of [`warnings_after`] sends, naming two registrations.
+    const WARNINGS: [&str; 2] = [
+        r#"199 urn:ngsi-ld:ContextSourceRegistration:3 "context source did not respond""#,
+        r#"110 urn:ngsi-ld:ContextSourceRegistration:4 "Response is Stale""#,
+    ];
+
+    /// The warnings that reach the caller of `uri` under `disclosure`, from a broker whose answer
+    /// carries [`WARNINGS`] with `status`.
+    async fn warnings_after(status: StatusCode, uri: &str, disclosure: Option<WarningDisclosure>) -> Vec<String> {
+        let broker = tower::service_fn(move |_request: Request| async move {
+            Ok::<_, Infallible>(
+                Response::builder()
+                    .status(status)
+                    .header(CONTENT_TYPE, "application/ld+json")
+                    .header("NGSILD-Warning", WARNINGS[0])
+                    .header("NGSILD-Warning", WARNINGS[1])
+                    .body(Body::from(r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"}"#))
+                    .unwrap(),
+            )
+        });
+        let service = RegistrationDisclosureLayer::new(64 * 1024).layer(broker);
+
+        let (mut parts, body) = Request::builder().uri(uri).body(Body::empty()).unwrap().into_parts();
+        classify(&mut parts).unwrap();
+        let mut request = Request::from_parts(parts, body);
+        if let Some(disclosure) = disclosure {
+            request.extensions_mut().insert(disclosure);
+        }
+        request.extensions_mut().insert(RegistrationDisclosure::WithoutSourceInfo);
+
+        let response = service.oneshot(request).await.unwrap_or_else(|never| match never {});
+
+        response
+            .headers()
+            .get_all(WARNING)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Reads whose answers the broker may add warnings to, with each status they may carry.
+    const READS: [(StatusCode, &str); 4] = [
+        (StatusCode::OK, "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1"),
+        (StatusCode::OK, "/ngsi-ld/v1/entities?type=Vehicle"),
+        (StatusCode::OK, "/ngsi-ld/v1/csourceRegistrations/urn:ngsi-ld:ContextSourceRegistration:1"),
+        (StatusCode::NOT_FOUND, "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:2"),
+    ];
+
+    #[tokio::test]
+    async fn a_caller_who_may_read_every_registration_sees_the_brokers_warnings() {
+        for (status, uri) in READS {
+            assert_eq!(warnings_after(status, uri, Some(WarningDisclosure::Shown)).await, WARNINGS, "{status} to {uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_who_may_not_read_every_registration_is_not_shown_the_brokers_warnings() {
+        for (status, uri) in READS {
+            let warnings = warnings_after(status, uri, Some(WarningDisclosure::Withheld)).await;
+
+            assert!(warnings.is_empty(), "{status} to {uri}: {warnings:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_without_a_warning_disclosure_is_not_shown_the_brokers_warnings() {
+        let warnings = warnings_after(StatusCode::OK, "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1", None).await;
+
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 }

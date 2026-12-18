@@ -15,7 +15,7 @@ use crate::{
     request::{allows, terms_in},
 };
 use axum::{extract::Request, response::Response};
-use http::header::ACCEPT_ENCODING;
+use http::{StatusCode, header::ACCEPT_ENCODING};
 use jstrict::{Value, object::Object};
 use libra_json_body::request_body::RequestBody;
 use libra_jsonld_term_expansion::resolved::ResolvedContext;
@@ -108,15 +108,16 @@ pub fn check_write(registration: &Object, restriction: &CompiledAttributeRestric
 
 /// Removes the forbidden attribute names from every registration of an answer.
 ///
-/// A registration left registering nothing is withheld, and a retrieval (NGSI-LD 5.10.1) whose
-/// registration is withheld is answered as one the broker does not hold, so a hidden registration
-/// cannot be told from an absent one.
+/// A registration left registering nothing is withheld. A retrieval (NGSI-LD 5.10.1) whose
+/// registration is withheld is answered with a 404 of Libra's own, and so is the broker's 404 for
+/// one it does not hold: the broker's body and headers differ from Libra's, so passing them on
+/// would tell a hidden registration from an absent one.
 ///
 /// # Errors
 ///
-/// Returns [`FilterError::Withheld`] when a retrieval's registration is withheld, and
-/// [`FilterError::Unfilterable`] when the body cannot be read or a listing is answered with one
-/// registration the restriction withholds.
+/// Returns [`FilterError::Withheld`] when a retrieval's registration is withheld or the broker
+/// does not hold it, and [`FilterError::Unfilterable`] when the body cannot be read or a listing is
+/// answered with one registration the restriction withholds.
 pub async fn filter_response(
     response: Response,
     resource: &Resource,
@@ -124,6 +125,10 @@ pub async fn filter_response(
     context: &ResolvedContext,
     max_body_bytes: usize,
 ) -> Result<Response, FilterError> {
+    if response.status() == StatusCode::NOT_FOUND && matches!(resource, Resource::ContextSourceRegistration { .. }) {
+        return Err(withheld(resource));
+    }
+
     rewrite(response, max_body_bytes, |document, _media_type| {
         filter_document(document, restriction, context)
     })
@@ -178,6 +183,8 @@ fn filter_document(document: &mut Value, restriction: &CompiledAttributeRestrict
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use http::header::CONTENT_TYPE;
     use jstrict::json;
     use libra_jsonld_term_expansion::name::Term;
     use libra_ngsi_ld_operation::resource::ResourceId;
@@ -234,6 +241,43 @@ mod tests {
 
         assert_eq!(withheld(&Resource::ContextSourceRegistration { id: id.clone() }), FilterError::Withheld { id });
         assert!(matches!(withheld(&Resource::ContextSourceRegistrations), FilterError::Unfilterable { .. }));
+    }
+
+    /// The 404 a broker answers for a registration it does not hold, in its own words.
+    fn broker_not_found() -> Response {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/ResourceNotFound","title":"Not found"}"#,
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_brokers_404_for_a_retrieval_is_answered_as_a_withheld_registration() {
+        let id = ResourceId::new("urn:r:absent");
+        let omit_location = restricted(AttributeAction::Omit, &["location"]);
+
+        let answer = filter_response(
+            broker_not_found(),
+            &Resource::ContextSourceRegistration { id: id.clone() },
+            &omit_location,
+            &context(),
+            1024,
+        )
+        .await;
+
+        assert_eq!(answer.err(), Some(FilterError::Withheld { id }));
+    }
+
+    #[tokio::test]
+    async fn the_brokers_404_for_a_listing_is_passed_on() {
+        let omit_location = restricted(AttributeAction::Omit, &["location"]);
+
+        let answer = filter_response(broker_not_found(), &Resource::ContextSourceRegistrations, &omit_location, &context(), 1024).await;
+
+        assert_eq!(answer.map(|response| response.status()).ok(), Some(StatusCode::NOT_FOUND));
     }
 
     #[test]

@@ -73,6 +73,7 @@ fn a_broker_5xx_is_not_masked_as_success() {
         content_type: "application/json".to_owned(),
         content_encoding: None,
         body: r#"{"error":"unavailable"}"#.to_owned(),
+        headers: Vec::new(),
     });
     let proxy = proxy_fronting(&stack, &origin);
 
@@ -95,6 +96,7 @@ fn a_non_json_success_body_under_a_restriction_is_refused() {
         content_type: "text/html".to_owned(),
         content_encoding: None,
         body: "<html><body>not an entity</body></html>".to_owned(),
+        headers: Vec::new(),
     });
     let proxy = proxy_fronting(&stack, &origin);
 
@@ -118,6 +120,7 @@ fn a_content_encoded_success_under_a_restriction_is_refused() {
         content_type: "application/json".to_owned(),
         content_encoding: Some("gzip".to_owned()),
         body: r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"}]"#.to_owned(),
+        headers: Vec::new(),
     });
     let proxy = proxy_fronting(&stack, &origin);
 
@@ -140,6 +143,7 @@ fn an_unparseable_json_success_under_a_restriction_is_refused() {
         content_type: "application/json".to_owned(),
         content_encoding: None,
         body: r#"[{"id":"urn:ngsi-ld:Vehicle:1", broken"#.to_owned(),
+        headers: Vec::new(),
     });
     let proxy = proxy_fronting(&stack, &origin);
 
@@ -163,6 +167,7 @@ fn an_error_body_is_passed_through_unfiltered() {
         content_type: "application/problem+json".to_owned(),
         content_encoding: None,
         body: problem.to_owned(),
+        headers: Vec::new(),
     });
     let proxy = proxy_fronting(&stack, &origin);
 

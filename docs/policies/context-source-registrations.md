@@ -4,6 +4,8 @@ A context source registration (NGSI-LD 5.2.9, operations 5.9 and 5.10) tells the
 
 The `registrations` resource family is reached only by an allow that names it. A `write` on it decides where the broker sends other callers' requests, and which of their headers it copies there. Treat it as an administrative allow. A reader who may not also write it is shown registrations without `contextSourceInfo`, the member that carries the credentials a source expects.
 
+Registrations also show up in answers to other requests. A broker adds an `NGSILD-Warning` header to a distributed retrieval when a registered source fails or its cached answer is used, and the header names the registration, sometimes with the source's address too (NGSI-LD clause 6.3.17). So a read of an entity the caller may see can name a registration the caller may not read. Libra passes the header on only to a caller who could read any registration of the tenant whole, that is, whose read of a registration by its id would be allowed under no type, scope or attribute restriction. Every other caller gets every answer without it, whatever the request. Libra does not read each warning to judge the registration it names.
+
 ## What each restriction does to a registration
 
 | Restriction | A registration read shows | A registration write must |
@@ -12,7 +14,7 @@ The `registrations` resource family is reached only by an allow that names it. A
 | [Scope](scope-restriction.md) | only registrations with at least one allowed scope, their `scope` reduced to the allowed ones. A registration without `scope` is hidden. | follow `scope-on-write` and name only allowed scopes. An update or delete needs every scope of the existing registration allowed. |
 | [Attribute](attribute-restriction.md) | every registration, with forbidden names removed from `propertyNames` and `relationshipNames`. A list left empty is removed. A `RegistrationInfo` left naming no attribute is removed. A registration left with no `RegistrationInfo` is hidden. An `attrs` filter naming a forbidden attribute is refused. | name only allowed properties and relationships. A `RegistrationInfo` that names none registers every attribute, and is refused. |
 
-A registration read by id that would be hidden gets the same `404` as a registration the broker does not hold. A different answer would tell the caller which registration ids exist outside what they may see.
+A registration read by id that would be hidden gets the same `404` as a registration the broker does not hold. Libra writes both answers itself, so the body and headers match as well as the status. A different answer would tell the caller which registration ids exist outside what they may see.
 
 ## What is refused outright
 

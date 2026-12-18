@@ -13,7 +13,7 @@ use crate::{
     filtering::judge_entity,
 };
 use axum::{extract::Request, response::Response};
-use http::header::ACCEPT_ENCODING;
+use http::{StatusCode, header::ACCEPT_ENCODING};
 use jstrict::Value;
 use libra_enforcement_member::location::Location;
 use libra_entity_preflight::preflight::Preflight;
@@ -84,15 +84,20 @@ pub async fn check_request(request: Request, operation: &Operation, restriction:
 
 /// Reduces every registration of an answer to its allowed scopes, and withholds those with none.
 ///
-/// A retrieval (NGSI-LD 5.10.1) whose registration is withheld is answered as one the broker does
-/// not hold, so a hidden registration cannot be told from an absent one.
+/// A retrieval (NGSI-LD 5.10.1) whose registration is withheld is answered with a 404 of Libra's
+/// own, and so is the broker's 404 for one it does not hold: the broker's body and headers differ
+/// from Libra's, so passing them on would tell a hidden registration from an absent one.
 ///
 /// # Errors
 ///
-/// Returns [`ScopeError::Withheld`] when a retrieval's registration is withheld, and
-/// [`ScopeError::ResponseUnfilterable`] when the body cannot be read or a listing is answered with
-/// one registration the restriction withholds.
+/// Returns [`ScopeError::Withheld`] when a retrieval's registration is withheld or the broker does
+/// not hold it, and [`ScopeError::ResponseUnfilterable`] when the body cannot be read or a listing
+/// is answered with one registration the restriction withholds.
 pub async fn filter_response(response: Response, resource: &Resource, allowed: &[ScopePattern], max_body_bytes: usize) -> Result<Response, ScopeError> {
+    if response.status() == StatusCode::NOT_FOUND && matches!(resource, Resource::ContextSourceRegistration { .. }) {
+        return Err(withheld(resource));
+    }
+
     rewrite(response, max_body_bytes, |document, _media_type| filter_document(document, allowed))
         .await
         .map_err(|error| match error {
@@ -138,6 +143,8 @@ fn filter_document(document: &mut Value, allowed: &[ScopePattern]) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use http::header::CONTENT_TYPE;
     use jstrict::json;
     use libra_ngsi_ld_operation::resource::ResourceId;
     use pretty_assertions::assert_eq;
@@ -181,6 +188,33 @@ mod tests {
             withheld(&Resource::ContextSourceRegistrations),
             ScopeError::ResponseUnfilterable { .. }
         ));
+    }
+
+    /// The 404 a broker answers for a registration it does not hold, in its own words.
+    fn broker_not_found() -> Response {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/ResourceNotFound","title":"Not found"}"#,
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_brokers_404_for_a_retrieval_is_answered_as_a_withheld_registration() {
+        let id = ResourceId::new("urn:r:absent");
+
+        let answer = filter_response(broker_not_found(), &Resource::ContextSourceRegistration { id: id.clone() }, &madrid(), 1024).await;
+
+        assert_eq!(answer.err(), Some(ScopeError::Withheld { id }));
+    }
+
+    #[tokio::test]
+    async fn the_brokers_404_for_a_listing_is_passed_on() {
+        let answer = filter_response(broker_not_found(), &Resource::ContextSourceRegistrations, &madrid(), 1024).await;
+
+        assert_eq!(answer.map(|response| response.status()).ok(), Some(StatusCode::NOT_FOUND));
     }
 
     #[test]

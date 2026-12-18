@@ -25,7 +25,7 @@ use libra_ngsi_ld_query::{canonical::canonicalise, parameter_name::ParameterName
 use libra_ngsi_ld_query_layer::parsed::parameters;
 use libra_policy_engine::{
     engine::evaluate,
-    registration_disclosure::RegistrationDisclosure,
+    registration_disclosure::{RegistrationDisclosure, WarningDisclosure},
     request::{EvaluationRequest, RequestedTypes},
 };
 use libra_policy_model::{identity::PolicyIdentity, operation::Operation, policy::PolicyId, query::CompiledQuerySelector, resource_family::ResourceFamily};
@@ -123,23 +123,18 @@ fn authorize(store: &PolicyStore, mut request: Request) -> Result<Request, Probl
     let named = NamedSelection::read(&request, &classified, &context)?;
 
     let snapshot = store.snapshot();
-    let ask = |operation: Operation| {
-        evaluate(
-            &snapshot,
-            &EvaluationRequest {
-                name: identity.name.as_ref(),
-                groups: &identity.groups,
-                roles: &identity.roles,
-                tenant: &tenant,
-                operation,
-                resource,
-                entity_types: named.requested_types(),
-                query: named.query.as_ref(),
-                now: Timestamp::now(),
-            },
-        )
+    let asked = EvaluationRequest {
+        name: identity.name.as_ref(),
+        groups: &identity.groups,
+        roles: &identity.roles,
+        tenant: &tenant,
+        operation: Operation::from(classified.mode),
+        resource,
+        entity_types: named.requested_types(),
+        query: named.query.as_ref(),
+        now: Timestamp::now(),
     };
-    let decision = ask(Operation::from(classified.mode));
+    let decision = evaluate(&snapshot, &asked);
 
     let audit = request.extensions().get::<AuditSlot>();
     if let (Some(audit), Some(policy)) = (audit, decision.matched.as_ref()) {
@@ -170,13 +165,36 @@ fn authorize(store: &PolicyStore, mut request: Request) -> Result<Request, Probl
     // also have written registrations. Only a writer is shown what a registration carries for its
     // source.
     if resource == ResourceFamily::Registrations && classified.is_read() {
-        let disclosure = if ask(Operation::Write).is_deny() {
+        let disclosure = if evaluate(
+            &snapshot,
+            &EvaluationRequest {
+                operation: Operation::Write,
+                ..asked
+            },
+        )
+        .is_deny()
+        {
             RegistrationDisclosure::WithoutSourceInfo
         } else {
             RegistrationDisclosure::Whole
         };
         request.extensions_mut().insert(disclosure);
     }
+
+    // The broker's warnings can name a registration in the answer to any request (NGSI-LD clause
+    // 6.3.17), so every request asks one more question: how a read of a registration by its
+    // identifier would be decided for this caller. Only one who could read any registration whole
+    // is shown them.
+    let registration_read = EvaluationRequest {
+        operation: Operation::Read,
+        resource: ResourceFamily::Registrations,
+        entity_types: RequestedTypes::Unbounded,
+        query: None,
+        ..asked
+    };
+    request
+        .extensions_mut()
+        .insert(WarningDisclosure::for_registration_read(&evaluate(&snapshot, &registration_read)));
 
     // Where the enforcement layers below read it.
     request.extensions_mut().insert(decision);
@@ -949,6 +967,79 @@ mod tests {
     #[tokio::test]
     async fn an_entity_read_asks_no_second_question() {
         assert_eq!(disclosure(REGISTRATION_WRITERS, Method::GET, "/ngsi-ld/v1/entities?type=Vehicle").await, "None");
+    }
+
+    /// The warning disclosure a read of a Vehicle is handed under `policies`.
+    async fn warnings(policies: &str) -> String {
+        let store = store(policies).await;
+        let mut service = AuthzLayer::new(store).layer(BoxCloneService::new(tower::service_fn(|request: Request| async move {
+            let warnings = format!("{:?}", request.extensions().get::<WarningDisclosure>());
+
+            Ok::<_, Infallible>(Response::new(Body::from(warnings)))
+        })));
+        let response = service
+            .call(request(
+                Method::GET,
+                "/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1",
+                operator(),
+                Tenant::Untenanted,
+            ))
+            .await
+            .unwrap_or_else(|error| match error {});
+
+        body_of(response).await
+    }
+
+    /// Entity reads under `entities`, beside registration reads under `registrations`.
+    fn reads(entities: &str, registrations: &str) -> String {
+        format!(
+            r#"
+            [[policy]]
+            id = "entities"
+            priority = 1
+            [policy.condition]
+            operations = ["read"]
+            resources = ["entities"]
+            [policy.access]
+            effect = "allow"
+            {entities}
+
+            [[policy]]
+            id = "registrations"
+            priority = 1
+            [policy.condition]
+            operations = ["read"]
+            resources = ["registrations"]
+            {registrations}
+            "#
+        )
+    }
+
+    const WHOLE: &str = "[policy.access]\neffect = \"allow\"";
+    const VEHICLES: &str = "[policy.access]\neffect = \"allow\"\n[policy.access.entity-type]\nallowed = [\"Vehicle\"]";
+
+    #[tokio::test]
+    async fn the_brokers_warnings_reach_a_caller_who_may_read_every_registration() {
+        assert_eq!(warnings(&reads("", WHOLE)).await, "Some(Shown)");
+        // The entity read is restricted and the warnings name registrations, which are not.
+        assert_eq!(
+            warnings(&reads("[policy.access.entity-type]\nallowed = [\"Vehicle\"]", WHOLE)).await,
+            "Some(Shown)"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_brokers_warnings_are_withheld_from_a_caller_who_may_not_read_every_registration() {
+        for registrations in [
+            // Not allowed at all.
+            "[policy.access]\neffect = \"deny\"",
+            // Allowed under a restriction that hides some.
+            VEHICLES,
+            // Allowed for one query only, which a read by identifier is not.
+            "queries = [\"?type=Vehicle\"]\n[policy.access]\neffect = \"allow\"",
+        ] {
+            assert_eq!(warnings(&reads("", registrations)).await, "Some(Withheld)", "{registrations}");
+        }
     }
 
     #[tokio::test]

@@ -37,10 +37,10 @@ pub enum TypeError {
     /// The entity or registration a request addresses is one this caller may not see, or the
     /// broker does not hold it.
     ///
-    /// Both answer alike, with what the broker says of an identifier it does not hold (NGSI-LD
-    /// clause 5.7.1). A refusal that differed from the broker's own 404 would tell the caller which
-    /// identifiers exist under a type the restriction keeps from them, and one that named the
-    /// stored type would tell them which.
+    /// Both answer alike, with this 404 (NGSI-LD clause 5.7.1), which takes the place of the
+    /// broker's own for an identifier it does not hold. An answer that differed, in its body or its
+    /// headers as much as in its status, would tell the caller which identifiers exist under a type
+    /// the restriction keeps from them, and one that named the stored type would tell them which.
     #[error("'{id}' was not found")]
     Withheld {
         /// The identifier the request addressed.

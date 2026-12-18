@@ -11,12 +11,13 @@ use crate::group;
 use libra_test_harness::{
     broker::unique_id,
     identity::token,
+    origin::{CannedResponse, Origin},
     proxy::Proxy,
     proxy_settings::ProxySettings,
     stack::{BrokerKind, Endpoints},
     tenant_creation,
 };
-use reqwest::{StatusCode, blocking::Client};
+use reqwest::{StatusCode, blocking::Client, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 
 /// The tenant these registrations live in.
@@ -111,6 +112,43 @@ fn read(proxy: &Proxy, path: &str) -> (StatusCode, Value) {
     (status, response.json().unwrap_or(Value::Null))
 }
 
+/// Reads one registration through the proxy and reports what a caller can compare between two
+/// answers: the status, the media type and the body, with the identifier read replaced by `{id}`.
+fn answer(proxy: &Proxy, id: &str) -> (StatusCode, Option<String>, String) {
+    let response = proxy
+        .get(&format!("/ngsi-ld/v1/csourceRegistrations/{id}"))
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+    let status = response.status();
+    let media_type = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_owned);
+
+    (status, media_type, response.text().unwrap_or_default().replace(id, "{id}"))
+}
+
+/// Asserts that the registration `hidden` is answered exactly as one the broker does not hold.
+///
+/// A broker's 404 is its own: other media type, problem type and wording than Libra's. Passed on,
+/// it would tell an identifier that exists from one that does not.
+fn assert_answered_as_absent(proxy: &Proxy, hidden: &str) {
+    let answered = answer(proxy, hidden);
+
+    assert_eq!(answered.0, StatusCode::NOT_FOUND, "{answered:?}");
+    assert_eq!(answer(proxy, &unique_id("ContextSourceRegistration")), answered);
+}
+
+/// Asks through the proxy with a `HEAD` and reports the status.
+fn probe(proxy: &Proxy, path: &str) -> StatusCode {
+    proxy
+        .request(reqwest::Method::HEAD, path)
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer")
+        .status()
+}
+
 /// Creates a registration through the proxy and reports the status.
 fn create_through(proxy: &Proxy, registration: &Value) -> StatusCode {
     proxy
@@ -140,10 +178,11 @@ fn a_type_restriction_shows_and_accepts_only_registrations_of_allowed_types() {
     assert_eq!(shown[0].get("id").and_then(Value::as_str), Some(vehicle.as_str()));
 
     // A hidden registration is answered exactly as an absent one, so its identifier discloses nothing.
-    let (status, _) = read(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{building}"));
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (absent, _) = read(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{}", unique_id("ContextSourceRegistration")));
-    assert_eq!(absent, status);
+    assert_answered_as_absent(&proxy, &building);
+
+    // A HEAD is answered as the GET is, so its status discloses nothing the GET withholds.
+    assert_eq!(probe(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{building}")), StatusCode::NOT_FOUND);
+    assert_eq!(probe(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{vehicle}")), StatusCode::OK);
 
     let allowed = registration(&unique_id("ContextSourceRegistration"), "Vehicle", "/Madrid/Gardens/A");
     let forbidden = registration(&unique_id("ContextSourceRegistration"), "Building", "/Madrid/Gardens/A");
@@ -173,10 +212,16 @@ fn a_scope_restriction_shows_and_accepts_only_registrations_in_allowed_scopes() 
     }
 
     // A hidden registration is answered exactly as an absent one, so its identifier discloses nothing.
-    let (status, _) = read(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{building}"));
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (absent, _) = read(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{}", unique_id("ContextSourceRegistration")));
-    assert_eq!(absent, status);
+    assert_answered_as_absent(&proxy, &building);
+
+    // A HEAD is answered as the GET is, so its status discloses nothing the GET withholds.
+    let vehicle_status = if stack.kind == BrokerKind::Stellio {
+        StatusCode::NOT_FOUND
+    } else {
+        StatusCode::OK
+    };
+    assert_eq!(probe(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{building}")), StatusCode::NOT_FOUND);
+    assert_eq!(probe(&proxy, &format!("/ngsi-ld/v1/csourceRegistrations/{vehicle}")), vehicle_status);
 
     let allowed = registration(&unique_id("ContextSourceRegistration"), "Vehicle", "/Madrid/Gardens/B");
     let forbidden = registration(&unique_id("ContextSourceRegistration"), "Vehicle", "/Berlin/B");
@@ -188,6 +233,16 @@ fn a_scope_restriction_shows_and_accepts_only_registrations_in_allowed_scopes() 
 fn an_attribute_restriction_narrows_the_names_a_registration_lists() {
     let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
     let (vehicle, _) = seed_both(&stack);
+    let location_only = unique_id("ContextSourceRegistration");
+    seed(
+        &stack,
+        &json!({
+            "id": location_only,
+            "type": "ContextSourceRegistration",
+            "endpoint": "http://source.test",
+            "information": [{ "entities": [{ "type": "Vehicle" }], "propertyNames": ["location"] }]
+        }),
+    );
     let proxy = Proxy::start(&ProxySettings::new(
         &stack,
         &policy_with("[policy.access.attribute]\naction = \"pick\"\nattributes = [\"speed\"]"),
@@ -202,6 +257,83 @@ fn an_attribute_restriction_narrows_the_names_a_registration_lists() {
         "the registration's structure stays: {answer}"
     );
     assert_eq!(answer.pointer("/information/0/propertyNames"), Some(&json!(["speed"])), "{answer}");
+
+    // A registration of no allowed attribute is hidden, and answered exactly as an absent one.
+    assert_answered_as_absent(&proxy, &location_only);
+}
+
+/// A policy allowing the writer entity reads under `entities` and registration reads under
+/// `registrations`, each the body of its `[policy.access]` table.
+fn reads_with(entities: &str, registrations: &str) -> String {
+    let policy = |id: &str, resource: &str, access: &str| {
+        format!(
+            r#"
+[[policy]]
+id = "{id}"
+priority = 100
+
+[policy.condition]
+resources = ["{resource}"]
+operations = ["read"]
+users = ["writer"]
+tenants = ["registry"]
+
+[policy.access]
+{access}
+"#
+        )
+    };
+
+    policy("entities", "entities", entities) + &policy("registrations", "registrations", registrations)
+}
+
+#[test]
+fn a_broker_warning_naming_a_registration_reaches_only_a_caller_who_may_read_every_registration() {
+    let stack = require_stack!(group::CONTEXT_SOURCE_REGISTRATIONS);
+    // What Andromeda answers a read of a Vehicle when a source registered for Building did not
+    // respond: the Vehicle, and the Building registration named in a warning (NGSI-LD 6.3.17).
+    let hidden = "urn:ngsi-ld:ContextSourceRegistration:building";
+    let origin = Origin::replying(&CannedResponse {
+        headers: vec![("NGSILD-Warning".to_owned(), format!(r#"199 - "context source {hidden} did not respond""#))],
+        ..CannedResponse::ok(
+            "application/json",
+            r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","scope":"/Madrid/Gardens/A","speed":{"type":"Property","value":50}}"#,
+        )
+    });
+    let allow = "effect = \"allow\"";
+    let vehicles = "effect = \"allow\"\n[policy.access.entity-type]\nallowed = [\"Vehicle\"]";
+
+    for (policies, shown) in [
+        (policy_with(""), true),
+        (policy_with("[policy.access.entity-type]\nallowed = [\"Vehicle\"]"), false),
+        (policy_with("[policy.access.scope]\nallowed = [\"/Madrid/Gardens/#\"]"), false),
+        (policy_with("[policy.access.attribute]\naction = \"pick\"\nattributes = [\"speed\"]"), false),
+        // The warnings are about registrations, so what decides is how the caller may read those.
+        (reads_with(allow, "effect = \"deny\""), false),
+        (reads_with(allow, vehicles), false),
+        (reads_with(vehicles, allow), true),
+    ] {
+        let proxy = Proxy::start(&ProxySettings {
+            upstream: origin.address(),
+            ..ProxySettings::new(&stack, &policies)
+        });
+
+        let response = proxy
+            .get("/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1")
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+
+        assert_eq!(response.status(), StatusCode::OK, "under {policies}");
+        let warnings: Vec<&str> = response
+            .headers()
+            .get_all("NGSILD-Warning")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect();
+        assert_eq!(warnings.iter().any(|warning| warning.contains(hidden)), shown, "under {policies}: {warnings:?}");
+    }
 }
 
 #[test]

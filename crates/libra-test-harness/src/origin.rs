@@ -73,6 +73,8 @@ pub struct CannedResponse {
     pub content_encoding: Option<String>,
     /// The body, sent verbatim.
     pub body: String,
+    /// Further header fields, name and value, written as given and in order. Most carry none.
+    pub headers: Vec<(String, String)>,
 }
 
 impl CannedResponse {
@@ -84,6 +86,7 @@ impl CannedResponse {
             content_type: content_type.to_owned(),
             content_encoding: None,
             body: body.to_owned(),
+            headers: Vec::new(),
         }
     }
 }
@@ -230,9 +233,10 @@ fn response(canned: &CannedResponse) -> String {
         .content_encoding
         .as_ref()
         .map_or_default(|encoding| format!("Content-Encoding: {encoding}\r\n"));
+    let headers: String = canned.headers.iter().map(|(name, value)| [name, ": ", value, "\r\n"].concat()).collect();
 
     format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{encoding}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\n{encoding}{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}",
         status = canned.status,
         content_type = canned.content_type,
         length = canned.body.len(),
