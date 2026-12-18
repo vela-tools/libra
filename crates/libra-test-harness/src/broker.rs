@@ -4,8 +4,11 @@
 //! to be read, and it should not first have to satisfy a policy about writing, nor should a
 //! failure to write be reported as a failure to read.
 
-use crate::{stack::Endpoints, tenant_creation};
-use reqwest::blocking::Client;
+use crate::{
+    stack::{BrokerKind, Endpoints},
+    tenant_creation,
+};
+use reqwest::{StatusCode, blocking::Client};
 use serde_json::Value;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -61,18 +64,47 @@ const SEED_ATTEMPTS: u32 = 3;
 
 /// Creates an entity in the broker, in the named tenant or in none.
 ///
-/// A server error is retried. Stellio answers 500 when two writes into one tenant deadlock in its
-/// database, which tests seeding in parallel cause, and a seed is the test's setup, not what it
-/// tests.
-///
 /// # Panics
 ///
 /// Panics unless the broker accepts it, because every assertion that follows would otherwise be
 /// about an entity that is not there.
 pub fn create(stack: &Endpoints, tenant: Option<&str>, entity: &Value) {
+    let (status, body) = seed(stack, tenant, "/ngsi-ld/v1/entities", entity);
+
+    assert!(status.is_success(), "the broker refused the seed entity: {status} {body}");
+}
+
+/// Creates an entity's temporal evolution in the broker, in the named tenant or in none, and answers
+/// whether the broker keeps temporal evolution at all.
+///
+/// The broker holds the history once this returns. A history recorded from current-state writes
+/// instead is written on the broker's own schedule: Scorpio took more than ten seconds in a loaded
+/// run. Orion-LD keeps temporal evolution only when started with `-troe`, which its stack is not,
+/// and answers 503 otherwise.
+///
+/// # Panics
+///
+/// Panics unless the broker accepts the history or keeps none.
+pub fn create_temporal(stack: &Endpoints, tenant: Option<&str>, entity: &Value) -> bool {
+    let (status, body) = seed(stack, tenant, "/ngsi-ld/v1/temporal/entities", entity);
+    if stack.kind == BrokerKind::OrionLd && status == StatusCode::SERVICE_UNAVAILABLE && body.contains("TRoE Not Enabled") {
+        return false;
+    }
+
+    assert!(status.is_success(), "the broker refused the seed history: {status} {body}");
+    true
+}
+
+/// Posts `entity` to `path` on the broker, in the named tenant or in none, and answers the broker's
+/// status and body.
+///
+/// A server error is retried. Stellio answers 500 when two writes into one tenant deadlock in its
+/// database, which tests seeding in parallel cause, and a seed is the test's setup, not what it
+/// tests.
+fn seed(stack: &Endpoints, tenant: Option<&str>, path: &str, entity: &Value) -> (StatusCode, String) {
     let send = || {
         let mut request = Client::new()
-            .post(stack.broker_endpoint("/ngsi-ld/v1/entities"))
+            .post(stack.broker_endpoint(path))
             .header("Content-Type", "application/ld+json")
             .body(entity.to_string());
         if let Some(tenant) = tenant {
@@ -91,9 +123,5 @@ pub fn create(stack: &Endpoints, tenant: Option<&str>, entity: &Value) {
     }
     let status = response.status();
 
-    assert!(
-        status.is_success(),
-        "the broker refused the seed entity: {status} {}",
-        response.text().unwrap_or_default()
-    );
+    (status, response.text().unwrap_or_default())
 }

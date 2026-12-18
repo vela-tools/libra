@@ -17,6 +17,7 @@
 
 use crate::{
     current_state::{AddedSystemAttributes, TooDeep, filter_entity},
+    date_names::refuse_renamed_dates,
     error::TimeError,
     window::Window,
 };
@@ -46,7 +47,7 @@ use libra_ngsi_ld_representation::{
     representation::{Representation, SystemAttributes},
 };
 use libra_ngsi_ld_representation_layer::RequestRepresentation;
-use libra_response_json::{error::RewriteError, rewrite::rewrite};
+use libra_response_json::rewrite::rewrite;
 use tracing::debug;
 
 /// The query parameters that select or rank entities by an attribute's value.
@@ -70,6 +71,8 @@ pub struct ValuesInWindow {
 /// # Errors
 ///
 /// Returns [`TimeError::CurrentStateUnjudgeable`] for a request whose answer cannot be dated,
+/// [`TimeError::RenamedDate`] for one whose context names a date otherwise,
+/// [`TimeError::ContextUnresolved`] when the request context was not resolved above,
 /// [`TimeError::CurrentStateFilter`] for one that filters or orders on attribute values,
 /// [`TimeError::LinkedEntity`] for a join that cannot be served, and the errors reading the query
 /// string or a batch query body produce.
@@ -88,6 +91,7 @@ pub fn prepare(
     }
 
     let system_attributes = judgeable_representation(&parts)?;
+    refuse_renamed_dates(&parts.extensions)?;
     let join = servable_join(&parts.extensions, LinkedFilterJudgement::Refused)?.map(Join::mode);
 
     if VALUE_PARAMETERS.iter().any(|name| parameters.contains(name)) {
@@ -172,17 +176,12 @@ fn refuse_body_filters(parts: &Parts) -> Result<(), TimeError> {
 pub async fn filter_response(response: Response, plan: ValuesInWindow, max_body_bytes: usize) -> Result<Response, TimeError> {
     rewrite(response, max_body_bytes, |document, media_type| filter_document(document, media_type, plan))
         .await
-        .map_err(|error| TimeError::Unfilterable {
-            reason: match error {
-                RewriteError::Unreadable(unreadable) => unreadable.reason(),
-                RewriteError::Edit(reason) => reason,
-            },
-        })
+        .map_err(TimeError::from)
 }
 
 /// The `options` value that also asks for the system attributes, keeping every option the caller
 /// named.
-fn adding_system_attributes(options: Option<&str>) -> String {
+pub(crate) fn adding_system_attributes(options: Option<&str>) -> String {
     match options.map(str::trim).filter(|options| !options.is_empty()) {
         Some(options) => format!("{options},{}", SystemAttributes::TOKEN),
         None => SystemAttributes::TOKEN.to_owned(),

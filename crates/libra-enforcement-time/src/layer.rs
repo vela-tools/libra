@@ -2,10 +2,10 @@
 //!
 //! Placement: below authorization, so a decision exists by the time this runs, and above the
 //! proxy, so the narrowed request is the one the broker sees and the filtered answer the one the
-//! caller sees. A temporal query's bounds are decided entirely by what was asked for, so its answer
-//! is not consulted; a current-state read under `current-state = "values-in-window"` names no
-//! bounds, so its answer is what is held to the window. A request without a decision is refused as
-//! a wiring fault.
+//! caller sees. A temporal query's bounds are narrowed on the way out, and the sub-attributes its
+//! instances carry are dated on the way back; a current-state read under
+//! `current-state = "values-in-window"` names no bounds, so its answer is what is held to the
+//! window. A request without a decision is refused as a wiring fault.
 //!
 //! That placement is also what makes the first line of `apply` safe. A request whose decision
 //! carries no time restriction is forwarded untouched, which reads like a hole and is not one:
@@ -15,8 +15,10 @@
 use crate::{
     error::TimeError,
     membership::{Membership, check_membership},
+    temporal_answer::{self, TemporalAnswer},
     temporal_query::{WindowPlace, judge_time_property, narrow_body, narrow_query},
     values_in_window::{self, ValuesInWindow},
+    window::Window,
 };
 use axum::{
     extract::Request,
@@ -135,6 +137,7 @@ where
     match plan {
         ResponsePlan::Passthrough => Ok(response),
         ResponsePlan::ValuesInWindow(plan) => values_in_window::filter_response(response, plan, max_body_bytes).await,
+        ResponsePlan::Temporal(plan) => temporal_answer::filter_response(response, plan, max_body_bytes).await,
     }
 }
 
@@ -145,6 +148,8 @@ enum ResponsePlan {
     Passthrough,
     /// A current-state answer, held to the window on its way back.
     ValuesInWindow(ValuesInWindow),
+    /// A temporal answer, whose instances' sub-attributes are held to the window on its way back.
+    Temporal(TemporalAnswer),
 }
 
 /// Hands the request to the inner service.
@@ -205,16 +210,19 @@ fn narrow(request: Request, restriction: &TimeRestriction, grid: Option<Aggregat
 
     // `/temporal/entityOperations/query` is reached through `Resource::is_temporal`, not through a
     // path prefix it does not begin with.
-    if !matches!(operation.resource, Resource::TemporalBatchQuery) {
+    let body = if matches!(operation.resource, Resource::TemporalBatchQuery) {
+        narrow_query(&mut parts, parameters, restriction, now, grid, WindowPlace::QueryStringOrBody)?;
+        narrow_body(&mut parts, restriction, now, grid)?
+    } else {
         narrow_query(&mut parts, parameters, restriction, now, grid, WindowPlace::QueryString)?;
+        body
+    };
 
-        return Ok((Request::from_parts(parts, body), ResponsePlan::Passthrough));
-    }
+    // The sub-attributes are dated against the window the policy allows, not the narrower one the
+    // caller may have asked for: a sub-attribute's date selects nothing, so only the policy bounds it.
+    let plan = temporal_answer::prepare(&mut parts, Window::from(restriction.window(now)))?;
 
-    narrow_query(&mut parts, parameters, restriction, now, grid, WindowPlace::QueryStringOrBody)?;
-    let narrowed = narrow_body(&mut parts, restriction, now, grid)?;
-
-    Ok((Request::from_parts(parts, narrowed), ResponsePlan::Passthrough))
+    Ok((Request::from_parts(parts, body), ResponsePlan::Temporal(plan)))
 }
 
 /// Whether the read answers with aggregated values.
@@ -234,6 +242,9 @@ mod tests {
     use jstrict::{Value, json};
     use libra_config::representation::RepresentationStrictness;
     use libra_json_body::{request_body::RequestBody, strict::parse};
+    use libra_jsonld_context::core_context;
+    use libra_jsonld_context_layer::RequestContextExtension;
+    use libra_jsonld_term_expansion::resolved::ResolvedContext;
     use libra_linked_entity_layer::layer::LinkedEntityLayer;
     use libra_ngsi_ld_operation::operation::Operation;
     use libra_ngsi_ld_operation_layer::layer::{OperationLayer, classify};
@@ -362,11 +373,18 @@ mod tests {
             .body(Body::from(body))
             .unwrap_or_else(|_| Request::new(Body::empty()));
         request.extensions_mut().insert(decision(restriction));
+        request.extensions_mut().insert(core_only());
         if let Some(parsed) = parsed {
             request.extensions_mut().insert(parsed);
         }
 
         request
+    }
+
+    /// The context a request naming none is read under: the core context alone, as the context
+    /// layer above resolves it.
+    fn core_only() -> RequestContextExtension {
+        RequestContextExtension(Arc::new(core_context::process().expect("the core context processes")))
     }
 
     /// Serves a request under the layers that resolve, above authorization, what a join and the
@@ -487,6 +505,148 @@ mod tests {
         .await;
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// A temporal `speed` instance observed an hour ago, carrying an `accuracy` observed in 2020 and a
+    /// `source` written an hour ago, as a broker answers with the system attributes Libra asked for.
+    fn temporal_vehicle(observed: &str) -> Value {
+        json!({ "id": "urn:v:1", "type": "Vehicle", "createdAt": hours_ago(1), "modifiedAt": hours_ago(1),
+            "speed": [{ "type": "Property", "value": 1, "observedAt": observed, "createdAt": hours_ago(1), "modifiedAt": hours_ago(1),
+                "accuracy": { "type": "Property", "value": 0.9, "observedAt": "2020-01-01T00:00:00Z", "createdAt": hours_ago(1), "modifiedAt": hours_ago(1) },
+                "source": { "type": "Property", "value": "camera", "createdAt": hours_ago(1), "modifiedAt": hours_ago(1) } }] })
+    }
+
+    #[tokio::test]
+    async fn a_temporal_read_loses_an_old_sub_attribute_and_the_system_attributes_libra_asked_for() {
+        let observed = hours_ago(1);
+        let seen = Seen::answering(&temporal_vehicle(&observed));
+
+        let response = get(
+            &format!("/ngsi-ld/v1/temporal/entities/urn:v:1?timerel=after&timeAt={}", hours_ago(2)),
+            Some(past_day()),
+            &seen,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(seen.uri().contains("options=sysAttrs"), "{}", seen.uri());
+        assert_eq!(
+            body_json(response).await,
+            json!({ "id": "urn:v:1", "type": "Vehicle",
+                "speed": [{ "type": "Property", "value": 1, "observedAt": observed, "source": { "type": "Property", "value": "camera" } }] })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_temporal_read_keeps_the_system_attributes_the_caller_asked_for() {
+        let observed = hours_ago(1);
+        let seen = Seen::answering(&temporal_vehicle(&observed));
+
+        let response = get(
+            &format!(
+                "/ngsi-ld/v1/temporal/entities/urn:v:1?options=concise,sysAttrs&timerel=after&timeAt={}",
+                hours_ago(2)
+            ),
+            Some(past_day()),
+            &seen,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            seen.uri().contains("options=concise%2CsysAttrs"),
+            "named once, as the caller wrote it: {}",
+            seen.uri()
+        );
+        let answer = body_json(response).await.to_string();
+        assert!(!answer.contains("accuracy"), "{answer}");
+        assert_eq!(answer.matches("modifiedAt").count(), 3, "on the entity, the instance and the source: {answer}");
+    }
+
+    #[tokio::test]
+    async fn a_temporal_read_for_value_pairs_is_not_sent_sys_attrs_and_an_instance_in_its_answer_is_walked() {
+        // One broker answers `temporalValues` with value pairs for some attributes and with
+        // instances for others.
+        let observed = hours_ago(1);
+        let pairs = json!({ "type": "Property", "values": [[1, observed.clone()], [2, hours_ago(2)]] });
+        let seen = Seen::answering(&json!({ "id": "urn:v:1", "type": "Vehicle", "speed": pairs.clone(),
+            "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [1, 2] }, "observedAt": observed.clone(),
+                "accuracy": { "type": "Property", "value": 5, "observedAt": "2020-01-01T00:00:00Z" } } }));
+
+        let response = get(
+            &format!(
+                "/ngsi-ld/v1/temporal/entities/urn:v:1?options=temporalValues&timerel=after&timeAt={}",
+                hours_ago(3)
+            ),
+            Some(past_day()),
+            &seen,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!seen.uri().contains("sysAttrs"), "{}", seen.uri());
+        assert_eq!(
+            body_json(response).await,
+            json!({ "id": "urn:v:1", "type": "Vehicle", "speed": pairs,
+                "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [1, 2] }, "observedAt": observed } })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_temporal_batch_query_answer_is_walked_and_asks_for_the_system_attributes_in_its_query_string() {
+        let observed = hours_ago(1);
+        let seen = Seen::answering(&json!([temporal_vehicle(&observed)]));
+
+        let response = run(
+            Method::POST,
+            "/ngsi-ld/v1/temporal/entityOperations/query",
+            r#"{"type":"Query","entities":[{"type":"Vehicle"}]}"#,
+            Some(past_day()),
+            &seen,
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(seen.uri(), "/ngsi-ld/v1/temporal/entityOperations/query?options=sysAttrs");
+        assert!(seen.body().contains(r#""temporalQ""#), "the body is still narrowed: {}", seen.body());
+        assert_eq!(
+            body_json(response).await,
+            json!([{ "id": "urn:v:1", "type": "Vehicle",
+                "speed": [{ "type": "Property", "value": 1, "observedAt": observed, "source": { "type": "Property", "value": "camera" } }] }])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dated_read_whose_context_names_a_date_otherwise_is_refused() {
+        // A broker may write `observedAt` as `seen` in its answer, where it would not be read as one.
+        let renaming = ResolvedContext::from_json(
+            r#"[ { "seen": "https://uri.etsi.org/ngsi-ld/observedAt" }, { "observedAt": "https://uri.etsi.org/ngsi-ld/observedAt" } ]"#,
+        )
+        .expect("the test context processes");
+
+        for (uri, restriction) in [
+            ("/ngsi-ld/v1/temporal/entities?type=Vehicle", past_day()),
+            ("/ngsi-ld/v1/entities/urn:v:1", past_day_with(CurrentState::ValuesInWindow)),
+        ] {
+            let seen = Seen::default();
+            let mut request = request(Method::GET, uri, String::new(), Some(RequestBody::Empty), Some(restriction));
+            request.extensions_mut().insert(RequestContextExtension(Arc::new(renaming.clone())));
+
+            let response = serve(request, &seen).await;
+
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
+            assert_eq!(seen.uri(), "", "{uri}: the refused read is not forwarded");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_temporal_answer_that_cannot_be_read_is_withheld() {
+        let seen = Seen::default();
+        *seen.answer.lock().unwrap_or_else(PoisonError::into_inner) = Some("{not json".to_owned());
+
+        let response = get("/ngsi-ld/v1/temporal/entities?type=Vehicle", Some(past_day()), &seen).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]
@@ -684,6 +844,24 @@ mod tests {
         assert_eq!(
             body_json(response).await,
             json!([{ "id": "urn:v:1", "type": "Vehicle", "speed": { "type": "Property", "value": 42, "observedAt": observed } }])
+        );
+    }
+
+    #[tokio::test]
+    async fn values_in_window_removes_an_old_sub_attribute_from_a_current_observation() {
+        let observed = hours_ago(1);
+        // A current `speed` carrying an `accuracy` observed six years ago, as a broker answers with
+        // the system attributes Libra asked for.
+        let seen = Seen::answering(&json!({ "id": "urn:v:1", "type": "Vehicle",
+            "speed": { "type": "Property", "value": 1, "observedAt": observed.clone(), "createdAt": hours_ago(1), "modifiedAt": hours_ago(1),
+                "accuracy": { "type": "Property", "value": 0.9, "observedAt": "2020-01-01T00:00:00Z", "createdAt": hours_ago(1), "modifiedAt": hours_ago(1) } } }));
+
+        let response = get("/ngsi-ld/v1/entities/urn:v:1", Some(past_day_with(CurrentState::ValuesInWindow)), &seen).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(response).await,
+            json!({ "id": "urn:v:1", "type": "Vehicle", "speed": { "type": "Property", "value": 1, "observedAt": observed } })
         );
     }
 

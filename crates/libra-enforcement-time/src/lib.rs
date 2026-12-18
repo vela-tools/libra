@@ -11,13 +11,16 @@
 //!
 //! A current-state read names no window. What the restriction makes of one is its `current-state`
 //! rule; under `values-in-window` the answer is held to the window instead of the request, by
-//! [`current_state`] on the documents and [`values_in_window`] around them.
+//! [`current_state`] on the documents and [`values_in_window`] around them. A temporal answer is
+//! held to it too, one level down: the sub-attributes of its instances are dated by the same walk.
 
 pub mod current_state;
+mod date_names;
 pub mod error;
 pub mod layer;
 mod membership;
 pub mod narrowing;
+mod temporal_answer;
 mod temporal_query;
 pub mod values_in_window;
 pub mod window;

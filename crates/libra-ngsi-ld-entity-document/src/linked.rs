@@ -63,6 +63,26 @@ pub const VALUE_MEMBERS: [&str; 16] = [
     "previousVocabList",
 ];
 
+/// The members NGSI-LD defines for an attribute instance besides its `type`, its value and its
+/// linked entities: which instance it is, how its value reads, and when it was observed, written,
+/// deleted or expires (NGSI-LD clauses 4.5.2.2, 4.5.3.2, 4.15 and 4.22).
+///
+/// Every other member of an attribute instance is a sub-attribute: a Property or Relationship of
+/// the attribute, with a value and metadata of its own.
+pub const ATTRIBUTE_METADATA: [&str; 11] = [
+    "datasetId",
+    "instanceId",
+    "lang",
+    "objectType",
+    "unitCode",
+    "valueType",
+    "observedAt",
+    "createdAt",
+    "modifiedAt",
+    "deletedAt",
+    "expiresAt",
+];
+
 /// The member of a JSON-LD list object that holds the list.
 const LIST_MEMBER: &str = "@list";
 

@@ -6,6 +6,7 @@ use libra_ngsi_ld_operation_layer::classified::Unclassified;
 use libra_ngsi_ld_query::temporal_selector::TimeRelation;
 use libra_ngsi_ld_query_layer::parsed::Unparsed;
 use libra_problem_details::problem::Problem;
+use libra_response_json::error::RewriteError;
 use thiserror::Error;
 
 /// Time enforcement refused, or could not read, a request.
@@ -145,8 +146,7 @@ pub enum TimeError {
     #[error("the narrowed request could not be rebuilt")]
     Unrewritable,
 
-    /// A current-state answer could not be held to the window, so it is withheld rather than
-    /// forwarded.
+    /// An answer could not be held to the window, so it is withheld rather than forwarded.
     #[error("the upstream response could not be held to the allowed time window: {reason}")]
     Unfilterable {
         /// Why the response could not be filtered.
@@ -162,12 +162,41 @@ pub enum TimeError {
     #[error(transparent)]
     Body(#[from] DocumentError),
 
+    /// The request context names a date the answer is held to the window by under another term.
+    ///
+    /// A broker may write the date under that term in its answer, where it is not read as the date.
+    #[error("the request context names {date} '{term}', and the answer to a time-restricted read is dated by {date} under its own name")]
+    RenamedDate {
+        /// The caller's term.
+        term: String,
+        /// The date it names.
+        date: &'static str,
+    },
+
+    /// The request reached this layer without its JSON-LD context resolved.
+    ///
+    /// A wiring error: the context layer runs above authorization.
+    #[error("the request context was not resolved before time enforcement")]
+    ContextUnresolved,
+
     /// The request reached this layer without its response representation resolved.
     ///
     /// A wiring error rather than anything about the request: the representation layer runs above
     /// authorization, and judging an answer without knowing its shape is guessing.
     #[error("the response representation was not resolved before time enforcement")]
     Unresolved,
+}
+
+impl From<RewriteError<&'static str>> for TimeError {
+    /// An answer that could not be read, or that the edit refused, is withheld.
+    fn from(error: RewriteError<&'static str>) -> Self {
+        Self::Unfilterable {
+            reason: match error {
+                RewriteError::Unreadable(unreadable) => unreadable.reason(),
+                RewriteError::Edit(reason) => reason,
+            },
+        }
+    }
 }
 
 impl TimeError {
@@ -184,6 +213,7 @@ impl TimeError {
             | Self::TimePropertyRefused { .. }
             | Self::NoWholePeriod
             | Self::SubscriptionsRefused
+            | Self::RenamedDate { .. }
             | Self::LinkedEntity(LinkedEntityError::Refused(_)) => Problem::Forbidden(self.to_string()),
             Self::UnknownRelation { .. }
             | Self::MalformedInstant { .. }
@@ -198,6 +228,7 @@ impl TimeError {
             | Self::Unclassified(_)
             | Self::Unparsed(_)
             | Self::Unresolved
+            | Self::ContextUnresolved
             | Self::Undecided
             | Self::LinkedEntity(LinkedEntityError::Unresolved) => Problem::Internal(self.to_string()),
         }
