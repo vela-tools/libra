@@ -60,8 +60,9 @@ jobs:
       # The version each status is observed on, named in the support matrix. Pinned by digest in
       # the stack; this is the human label of that digest.
       LIBRA_INTEGRATION_BROKER_VERSION: ${{ matrix.version }}
-      LIBRA_PARITY_BROKER: ${{ matrix.url }}
-      # Where the suite writes each test's status against this broker, for the support matrix.
+      # Where the integration suite writes each test's status against this broker, for the support
+      # matrix. The parity harness is a separate test binary, so it writes a file of its own (below)
+      # to avoid truncating this one; the matrix merges every report in the directory.
       LIBRA_SUPPORT_REPORT: ${{ github.workspace }}/support/${{ matrix.broker }}.jsonl
     steps:
       - uses: actions/checkout@v7
@@ -70,15 +71,18 @@ jobs:
       - id: stack
         run: docker compose --file tests/brokers/${{ matrix.broker }}.yaml up --detach --wait --wait-timeout 600
       - run: cargo test --locked --test integration
-      # Runs even when the suite failed, so one job reports both against the broker.
+      # Runs even when the suite failed, so one job reports both against the broker. Its own report
+      # file, so it does not truncate the integration suite's; both are uploaded together below.
       - if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        env:
+          LIBRA_SUPPORT_REPORT: ${{ github.workspace }}/support/${{ matrix.broker }}-parity.jsonl
         run: cargo test --locked -p libra-jsonld-context --test broker_parity
       - name: Support report
         if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: support-${{ matrix.broker }}
-          path: support/${{ matrix.broker }}.jsonl
+          path: support/
           if-no-files-found: error
           retention-days: 7
       - name: Broker logs
