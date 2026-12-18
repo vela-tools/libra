@@ -23,12 +23,20 @@
 //! decision at all is one nobody authorized, and is refused as a wiring fault rather than passed
 //! through.
 
-use crate::{error::TypeError, names, registration, request, response};
+use crate::{
+    error::TypeError,
+    holding::HolderCheck,
+    index::Holders,
+    names,
+    registration,
+    request,
+    response::{self, Holding},
+};
 use axum::{
     extract::Request,
     response::{IntoResponse, Response},
 };
-use http::header::ACCEPT_ENCODING;
+use http::{Extensions, header::ACCEPT_ENCODING};
 use libra_enforcement_member::{
     linked_join::{Answer, linked_join},
     unnarrowable::{Unnarrowable, refuse_unnarrowable},
@@ -43,7 +51,8 @@ use libra_ngsi_ld_operation::{
     target::EntityTarget,
 };
 use libra_ngsi_ld_operation_layer::classified::operation;
-use libra_ngsi_ld_query::entity_member::EntityMember;
+use libra_ngsi_ld_query::{entity_member::EntityMember, parameter_name::ParameterName};
+use libra_ngsi_ld_query_layer::parsed::parameters;
 use libra_policy_engine::decision::Decision;
 use libra_policy_model::entity_type::CompiledTypeRestriction;
 use std::{
@@ -189,7 +198,7 @@ where
         // The type/attribute index aggregates every instance's type; it is narrowed to the allowed
         // types on the way back, and a forbidden single type in the path is refused before the
         // request is sent.
-        return enforce_metadata_index(inner, request, &operation, &restriction, &context, max_body_bytes).await;
+        return enforce_metadata_index(inner, request, &operation, &restriction, &context, preflight, max_body_bytes).await;
     }
 
     Ok(forward(inner, request).await)
@@ -242,12 +251,21 @@ where
 /// detailed forms are narrowed in the response, so the request goes out without `Accept-Encoding`: a
 /// compressed body cannot be filtered, and forwarding it whole is the disclosure this exists to
 /// prevent.
+///
+/// An attribute list (5.7.8) names attributes without the types that hold them, so for a read of
+/// `/attributes` in that form the detailed list (5.7.9) is pre-flighted first, and each name is
+/// kept only when an allowed type holds it. An attribute an allowed type shares with a forbidden
+/// one is kept only when an entity the restriction shows holds it, which the broker is asked in a
+/// query of its own (see [`crate::holding`]), whichever form the attribute is answered in. The
+/// detailed type list and the answer about one type name attributes as well, so the detailed
+/// attribute list is read beside them to tell which ones a forbidden type shares.
 async fn enforce_metadata_index<S>(
     inner: S,
     request: Request,
     operation: &Operation,
     restriction: &CompiledTypeRestriction,
     context: &ResolvedContext,
+    preflight: &Preflight,
     max_body_bytes: usize,
 ) -> Result<Response, TypeError>
 where
@@ -267,12 +285,57 @@ where
         }
     }
 
+    // Kept for the checks made after the request is forwarded, which ask in its tenant.
+    let headers = request.headers().clone();
+    let check = HolderCheck { preflight, headers: &headers };
+
+    let resource = &operation.resource;
+    let details = asks_for_details(request.extensions())?;
+
+    let holding = if matches!(resource, Resource::Attributes) && !details {
+        let mut holders = indexed_holders(check, restriction).await?;
+        check.confirm(&mut holders, restriction).await?;
+
+        Holding::Read(holders)
+    } else if matches!(resource, Resource::Attributes | Resource::Attribute { .. }) {
+        Holding::Answer(check)
+    } else if (matches!(resource, Resource::EntityTypes) && details) || matches!(resource, Resource::EntityType { .. }) {
+        Holding::Types {
+            holders: indexed_holders(check, restriction).await?,
+            check,
+        }
+    } else {
+        // The plain type list names types alone.
+        Holding::Unneeded
+    };
+
     let (mut parts, body) = request.into_parts();
     parts.headers.remove(ACCEPT_ENCODING);
 
     let response = forward(inner, Request::from_parts(parts, body)).await;
 
-    response::filter_index_response(response, restriction, context, max_body_bytes).await
+    response::filter_index_response(response, &operation.resource, restriction, context, holding, max_body_bytes).await
+}
+
+/// Whether a read of `/attributes` or `/types` asks for the detailed list (NGSI-LD clauses 6.27.3.1
+/// and 6.25.3.1).
+///
+/// Only to spare the pre-flight when it would go unused. The answer is narrowed by its shape, so a
+/// broker reading `details` otherwise than this does is answered either way: a detailed attribute
+/// list narrows by its own `typeNames`, and a list naming attributes without the pre-flight is
+/// withheld.
+fn asks_for_details(extensions: &Extensions) -> Result<bool, TypeError> {
+    Ok(parameters(extensions)?.get(&ParameterName::DETAILS) == Some("true"))
+}
+
+/// The attributes an allowed type holds, and those it shares with a forbidden one, by the broker's
+/// detailed attribute list.
+async fn indexed_holders(check: HolderCheck<'_>, restriction: &CompiledTypeRestriction) -> Result<Holders, TypeError> {
+    let details = check.preflight.attribute_details(check.headers).await.map_err(TypeError::UnknownHolders)?;
+
+    Holders::read(&details, restriction, check.preflight.answer_context()).ok_or(TypeError::Unfilterable {
+        reason: "the detailed attribute list is not a metadata-index document",
+    })
 }
 
 /// Whether the answer to an operation is judged entity by entity on the way back.
@@ -301,6 +364,7 @@ mod tests {
     mod answers;
     mod purges;
     mod refusals;
+    mod shared_attributes;
     mod stored_context;
     mod stored_entities;
 
@@ -498,13 +562,18 @@ mod tests {
 
     /// A stand-in broker returning a fixed metadata-index body, for the response-narrowing path.
     fn index_upstream(content_type: &'static str, body: impl Into<String>) -> BoxCloneService<Request, Response, Infallible> {
+        answering(StatusCode::OK, content_type, body)
+    }
+
+    /// A stand-in broker answering every request with one status and body.
+    fn answering(status: StatusCode, content_type: &'static str, body: impl Into<String>) -> BoxCloneService<Request, Response, Infallible> {
         let body: Arc<str> = Arc::from(body.into());
 
         BoxCloneService::new(tower::service_fn(move |_request: Request| {
             let body = Arc::clone(&body);
             async move {
                 Ok(Response::builder()
-                    .status(StatusCode::OK)
+                    .status(status)
                     .header(CONTENT_TYPE, content_type)
                     .body(Body::from(body.to_string()))
                     .unwrap_or_else(|_| Response::new(Body::empty())))
@@ -1192,6 +1261,152 @@ mod tests {
         .await;
 
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// A read of the attribute index under a restriction to Vehicle, answered by `upstream`, with
+    /// pre-flights sent to `broker_url`.
+    async fn attribute_index(broker_url: &str, uri: &str, upstream: BoxCloneService<Request, Response, Infallible>) -> Response {
+        run_with(
+            broker_url,
+            request(Method::GET, uri, Some(decision(restriction(&["Vehicle"], MemberOnWrite::Optional))), ""),
+            upstream,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_detailed_attribute_list_drops_an_attribute_only_forbidden_types_hold() {
+        // The advisory's answer: an attribute only a Building has, which Libra listed with its
+        // `typeNames` emptied and its name and count kept. The detailed list carries its own types,
+        // so only the `speed` a Building shares is asked about, and a Vehicle holds it.
+        const STORED: &str = r#"[{"id":"urn:ngsi-ld:Attribute:buildingOnly","type":"Attribute","attributeName":"buildingOnly","attributeCount":3,"typeNames":["Building"]},{"id":"urn:ngsi-ld:Attribute:speed","type":"Attribute","attributeName":"speed","typeNames":["Vehicle","Building"]}]"#;
+        let server = broker(&json!([{ "id": "urn:ngsi-ld:Vehicle:1", "type": VEHICLE, "speed": { "type": "Property", "value": 1 } }])).await;
+
+        let response = attribute_index(
+            &server.uri(),
+            "/ngsi-ld/v1/attributes?details=true",
+            index_upstream("application/ld+json", STORED),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            r#"[{"id":"urn:ngsi-ld:Attribute:speed","type":"Attribute","attributeName":"speed","typeNames":["Vehicle"]}]"#
+        );
+    }
+
+    #[tokio::test]
+    async fn the_attribute_list_names_only_what_an_allowed_type_holds() {
+        // GET /attributes names no types, so the detailed list is read first, in the caller's tenant
+        // and under the core context, which spells the types by IRI and `vaultCode` by compact IRI.
+        let details = json!([
+            { "id": "ngsi-ld:default-context/speed", "type": "Attribute", "attributeName": "speed", "typeNames": [VEHICLE] },
+            { "id": "ngsi-ld:default-context/vaultCode", "type": "Attribute", "attributeName": "vaultCode", "typeNames": [VEHICLE.replace("Vehicle", "Building")] }
+        ]);
+        let server = broker(&details).await;
+        let list = r#"{"id":"urn:ngsi-ld:AttributeList:1","type":"AttributeList","attributeList":["speed","vaultCode"]}"#;
+
+        let response = attribute_index(&server.uri(), "/ngsi-ld/v1/attributes", index_upstream("application/json", list)).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            r#"{"id":"urn:ngsi-ld:AttributeList:1","type":"AttributeList","attributeList":["speed"]}"#
+        );
+        let received = server.received_requests().await.unwrap_or_default();
+        let asked: Vec<String> = received.iter().map(|request| request.url[url::Position::BeforePath..].to_owned()).collect();
+        assert_eq!(asked, vec!["/ngsi-ld/v1/attributes?details=true".to_owned()]);
+        assert!(
+            received
+                .iter()
+                .all(|request| request.headers.get("NGSILD-Tenant").is_some_and(|tenant| tenant == "acme"))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attribute_list_is_refused_when_the_types_holding_its_attributes_cannot_be_read() {
+        for answer in [
+            ResponseTemplate::new(500),
+            json_response(&json!({ "type": "AttributeList", "attributeList": ["speed"] })),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(any()).respond_with(answer).mount(&server).await;
+            let seen = Seen::default();
+
+            let response = run(
+                &server.uri(),
+                request(
+                    Method::GET,
+                    "/ngsi-ld/v1/attributes",
+                    Some(decision(restriction(&["Vehicle"], MemberOnWrite::Optional))),
+                    "",
+                ),
+                &seen,
+            )
+            .await;
+
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            assert_eq!(seen.uri(), None, "the request is not forwarded");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_attribute_list_answered_to_a_request_for_details_is_withheld() {
+        // Nothing was pre-flighted for a request asking for details, so a broker reading `details`
+        // otherwise leaves Libra with names it cannot judge.
+        let list = r#"{"id":"urn:ngsi-ld:AttributeList:1","type":"AttributeList","attributeList":["vaultCode"]}"#;
+
+        let response = attribute_index(
+            "http://127.0.0.1:1",
+            "/ngsi-ld/v1/attributes?details=true",
+            index_upstream("application/json", list),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert!(!body_of(response).await.contains("vaultCode"));
+    }
+
+    #[tokio::test]
+    async fn an_attribute_only_forbidden_types_hold_is_answered_as_one_the_broker_does_not_know() {
+        // GET /attributes/{attr} (NGSI-LD 6.28.3.1). The broker's own 404 is not Libra's to repeat,
+        // so both are answered with Libra's, and the two answers are the same.
+        let held = r#"{"id":"ngsi-ld:default-context/vaultCode","type":"Attribute","attributeCount":1,"attributeName":"vaultCode","attributeTypes":["Property"],"typeNames":["Building"]}"#;
+        let unknown =
+            r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/ResourceNotFound","title":"Resource not found.","detail":"Resource not found.","status":404}"#;
+
+        let hidden = attribute_index(
+            "http://127.0.0.1:1",
+            "/ngsi-ld/v1/attributes/vaultCode",
+            index_upstream("application/json", held),
+        )
+        .await;
+        let absent = attribute_index(
+            "http://127.0.0.1:1",
+            "/ngsi-ld/v1/attributes/vaultCode",
+            answering(StatusCode::NOT_FOUND, "application/json", unknown),
+        )
+        .await;
+
+        assert_eq!((hidden.status(), absent.status()), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+        let (hidden, absent) = (body_of(hidden).await, body_of(absent).await);
+        assert_eq!(hidden, absent);
+        assert!(!hidden.contains("Building") && !hidden.contains("attributeCount"), "{hidden}");
+    }
+
+    #[tokio::test]
+    async fn an_attribute_an_allowed_type_shares_is_answered_without_what_the_forbidden_one_adds() {
+        let shared = r#"{"id":"ngsi-ld:default-context/speed","type":"Attribute","attributeCount":2,"attributeName":"speed","attributeTypes":["Property","Relationship"],"typeNames":["Building","Vehicle"]}"#;
+        let server = broker(&json!([{ "id": "urn:ngsi-ld:Vehicle:1", "type": VEHICLE, "speed": { "type": "Property", "value": 1 } }])).await;
+
+        let response = attribute_index(&server.uri(), "/ngsi-ld/v1/attributes/speed", index_upstream("application/json", shared)).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            r#"{"id":"ngsi-ld:default-context/speed","type":"Attribute","attributeName":"speed","typeNames":["Vehicle"]}"#
+        );
     }
 
     #[tokio::test]

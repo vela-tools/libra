@@ -25,6 +25,12 @@ pub enum IndexMember {
     AttributeNames,
     /// The full name of the attribute an `Attribute` describes (5.2.28).
     AttributeName,
+    /// How many instances of an `Attribute` there are, counted over every entity type that has it
+    /// (5.2.28).
+    AttributeCount,
+    /// The kinds of attribute (`Property`, `Relationship` and so on) an `Attribute` occurs as, over
+    /// every entity type that has it (5.2.28).
+    AttributeTypes,
     /// The `Attribute` entries of an `EntityTypeInfo` (5.2.26).
     AttributeDetails,
 }
@@ -74,6 +80,8 @@ mod tests {
         assert_eq!(IndexMember::TypeList.as_str(), "typeList");
         assert_eq!(IndexMember::TypeNames.as_str(), "typeNames");
         assert_eq!(IndexMember::AttributeDetails.as_str(), "attributeDetails");
+        assert_eq!(IndexMember::AttributeCount.as_str(), "attributeCount");
+        assert_eq!(IndexMember::AttributeTypes.as_str(), "attributeTypes");
     }
 
     #[test]

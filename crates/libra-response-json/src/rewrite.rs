@@ -8,6 +8,7 @@ use axum::{
         HeaderValue,
         StatusCode,
         header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
+        response::Parts,
     },
     response::Response,
 };
@@ -37,39 +38,100 @@ where
     F: FnOnce(&mut Value, MediaType) -> Result<(), E> + Send,
     E: Send,
 {
-    if !response.status().is_success() {
-        return Ok(response);
+    match read(response, max_body_bytes).await.map_err(RewriteError::Unreadable)? {
+        Answer::Passed(response) => Ok(response),
+        Answer::Parsed(mut parsed) => {
+            edit(&mut parsed.document, parsed.media_type).map_err(RewriteError::Edit)?;
+
+            Ok(parsed.write())
+        }
+    }
+}
+
+/// A response as [`read`] leaves it.
+#[derive(Debug)]
+pub enum Answer {
+    /// A non-success, empty or `204` response, which carries no document and passes through as
+    /// it is.
+    Passed(Response),
+    /// A successful response's document, waiting to be written back.
+    Parsed(Parsed),
+}
+
+/// The JSON document of a successful response, read and parsed, and the rest of the response it
+/// goes back into.
+#[derive(Debug)]
+pub struct Parsed {
+    parts: Parts,
+    document: Value,
+    media_type: MediaType,
+}
+
+impl Parsed {
+    /// The document.
+    #[must_use]
+    pub const fn document(&self) -> &Value {
+        &self.document
     }
 
-    let (mut parts, body) = response.into_parts();
+    /// The document, to edit.
+    pub const fn document_mut(&mut self) -> &mut Value {
+        &mut self.document
+    }
+
+    /// The media type the broker labelled the document with.
+    #[must_use]
+    pub const fn media_type(&self) -> MediaType {
+        self.media_type
+    }
+
+    /// The response with the document written back into it and its length restated.
+    #[must_use]
+    pub fn write(self) -> Response {
+        let Parsed { mut parts, document, .. } = self;
+        let rewritten = print(&document);
+
+        restate_length(&mut parts.headers, rewritten.len());
+
+        Response::from_parts(parts, Body::from(rewritten))
+    }
+}
+
+/// Reads the JSON document a successful response carries, for an edit that cannot be made inside
+/// [`rewrite`]: one that has to wait on something else before it knows what to remove.
+///
+/// The response is read, refused or passed through exactly as [`rewrite`] does, and
+/// [`Parsed::write`] writes it back as [`rewrite`] does.
+///
+/// # Errors
+///
+/// As [`rewrite`], for a body that cannot be read.
+pub async fn read(response: Response, max_body_bytes: usize) -> Result<Answer, UnreadableResponse> {
+    if !response.status().is_success() {
+        return Ok(Answer::Passed(response));
+    }
+
+    let (parts, body) = response.into_parts();
 
     if parts.headers.contains_key(CONTENT_ENCODING) {
-        return Err(RewriteError::Unreadable(UnreadableResponse::ContentEncoded));
+        return Err(UnreadableResponse::ContentEncoded);
     }
 
-    let bytes = to_bytes(body, max_body_bytes)
-        .await
-        .map_err(|_| RewriteError::Unreadable(UnreadableResponse::TooLarge))?;
+    let bytes = to_bytes(body, max_body_bytes).await.map_err(|_| UnreadableResponse::TooLarge)?;
 
     if bytes.is_empty() || parts.status == StatusCode::NO_CONTENT {
-        return Ok(Response::from_parts(parts, Body::from(bytes)));
+        return Ok(Answer::Passed(Response::from_parts(parts, Body::from(bytes))));
     }
 
     let Some(media_type) = MediaType::from_content_type(parts.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok())) else {
-        return Err(RewriteError::Unreadable(UnreadableResponse::NotJson));
+        return Err(UnreadableResponse::NotJson);
     };
 
     // A repeated member is refused rather than edited: the occurrence an edit removes may not be
     // the one the caller's parser keeps.
-    let mut document = parse(&bytes).map_err(|_| RewriteError::Unreadable(UnreadableResponse::Unparsable))?;
+    let document = parse(&bytes).map_err(|_| UnreadableResponse::Unparsable)?;
 
-    edit(&mut document, media_type).map_err(RewriteError::Edit)?;
-
-    let rewritten = print(&document);
-
-    restate_length(&mut parts.headers, rewritten.len());
-
-    Ok(Response::from_parts(parts, Body::from(rewritten)))
+    Ok(Answer::Parsed(Parsed { parts, document, media_type }))
 }
 
 /// Replaces `Content-Length` with the length of the body that is actually sent.
@@ -149,6 +211,39 @@ mod tests {
         .await;
 
         assert!(seen.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_read_answer_is_written_back_as_the_edit_left_it() {
+        let original = response(
+            StatusCode::OK,
+            &[("content-type", "application/ld+json"), ("content-length", "33")],
+            r#"{"id":"urn:a","secret":"hidden"}"#,
+        );
+
+        let Ok(Answer::Parsed(mut parsed)) = read(original, 1024).await else {
+            panic!("a JSON answer should be read");
+        };
+        assert_eq!(parsed.media_type(), MediaType::JsonLd);
+        assert_eq!(parsed.document(), &json!({ "id": "urn:a", "secret": "hidden" }));
+        let entity = parsed.document_mut().as_object_mut().expect("an object");
+        assert!(entity.remove_unique("secret").is_ok());
+        let written = parsed.write();
+
+        assert_eq!(written.headers().get(CONTENT_LENGTH).unwrap(), "14");
+        assert_eq!(body_of(written).await, r#"{"id":"urn:a"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_read_passes_an_error_answer_through_and_refuses_what_it_cannot_read() {
+        let problem = response(StatusCode::NOT_FOUND, &[("content-type", "text/plain")], "not found");
+        let Ok(Answer::Passed(passed)) = read(problem, 1024).await else {
+            panic!("an error answer should pass through");
+        };
+        assert_eq!(body_of(passed).await, "not found");
+
+        let html = response(StatusCode::OK, &[("content-type", "text/html")], "<html></html>");
+        assert_eq!(read(html, 1024).await.err(), Some(UnreadableResponse::NotJson));
     }
 
     #[tokio::test]

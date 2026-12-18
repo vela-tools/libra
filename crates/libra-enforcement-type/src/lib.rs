@@ -16,6 +16,7 @@
 
 pub mod document;
 pub mod error;
+pub mod holding;
 pub mod index;
 pub mod layer;
 pub mod names;

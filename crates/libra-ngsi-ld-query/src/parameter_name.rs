@@ -59,9 +59,12 @@ impl ParameterName {
     /// `geometryProperty`, the `GeoProperty` a `GeoJSON` answer's `geometry` is taken from
     /// (NGSI-LD clauses 4.5.16.1 and 6.3.15).
     pub const GEOMETRY_PROPERTY: ParameterName = ParameterName::from_static("geometryProperty");
+    /// `details`, whether the type or attribute index answers in its detailed form (NGSI-LD clauses
+    /// 6.25.3.1 and 6.27.3.1).
+    pub const DETAILS: ParameterName = ParameterName::from_static("details");
 
     /// Every parameter a layer reads.
-    pub const READ: [ParameterName; 20] = [
+    pub const READ: [ParameterName; 21] = [
         ParameterName::TYPE,
         ParameterName::ATTRS,
         ParameterName::PICK,
@@ -82,6 +85,7 @@ impl ParameterName {
         ParameterName::AGGR_PERIOD_DURATION,
         ParameterName::ORDER_BY,
         ParameterName::GEOMETRY_PROPERTY,
+        ParameterName::DETAILS,
     ];
 
     /// A name known when the binary is built.

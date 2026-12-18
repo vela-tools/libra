@@ -47,6 +47,18 @@ pub enum TypeError {
         id: ResourceId,
     },
 
+    /// The attribute `/attributes/{attr}` asks about is held by no entity type this caller may
+    /// see, or the broker does not know it.
+    ///
+    /// Both are answered with this 404 (NGSI-LD clause 6.28.3.1), the second in place of the
+    /// broker's own, whose body Libra could not give the first. An answer that differed would tell
+    /// the caller which attribute names only types the restriction keeps from them carry.
+    #[error("attribute '{attribute}' was not found")]
+    AttributeWithheld {
+        /// The attribute, as the caller wrote it.
+        attribute: Term,
+    },
+
     /// A write carries no type and the policy requires one.
     #[error("{at} carries no entity type and this policy requires one on write")]
     MissingType {
@@ -154,6 +166,11 @@ pub enum TypeError {
     #[error("the type of the addressed entity could not be established: {0}")]
     Unenforceable(#[from] PreflightError),
 
+    /// The pre-flight reading which entity types hold each attribute did not produce an answer the
+    /// layer can act on, so an attribute list cannot be narrowed.
+    #[error("the entity types holding each attribute could not be established: {0}")]
+    UnknownHolders(PreflightError),
+
     /// The request reached this layer without a resolved context.
     ///
     /// A wiring error rather than anything about the request: the context layer runs above this
@@ -193,7 +210,7 @@ impl TypeError {
     #[must_use]
     pub fn to_problem(&self) -> Problem {
         match self {
-            Self::Withheld { .. } => Problem::NotFound(self.to_string()),
+            Self::Withheld { .. } | Self::AttributeWithheld { .. } => Problem::NotFound(self.to_string()),
             Self::TypeDenied { .. }
             | Self::MissingType { .. }
             | Self::LinkedJoin(LinkedJoinError::LinkedEntity(LinkedEntityError::Refused(_)))
@@ -211,7 +228,7 @@ impl TypeError {
                 Problem::BadRequest(self.to_string())
             }
             // Not the caller's fault, and not something they may proceed past.
-            Self::Unenforceable(_) | Self::Unrebuildable | Self::Unfilterable { .. } => Problem::BadGateway(self.to_string()),
+            Self::Unenforceable(_) | Self::UnknownHolders(_) | Self::Unrebuildable | Self::Unfilterable { .. } => Problem::BadGateway(self.to_string()),
             // An invariant failure rather than anything about this request.
             Self::EmptyAllowList
             | Self::Undecided

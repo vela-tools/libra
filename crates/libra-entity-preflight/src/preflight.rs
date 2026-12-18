@@ -1,18 +1,18 @@
-//! The client that fetches one entity from the broker.
+//! The client that reads from the broker what a layer judges a request against.
 
 use crate::error::PreflightError;
 use http::{HeaderMap, header::ACCEPT};
 use jstrict::Value;
 use libra_fetched_body::{FetchedBodyError, read};
 use libra_json_body::strict::parse;
-use libra_jsonld_term_expansion::resolved::ResolvedContext;
+use libra_jsonld_term_expansion::{name::ExpandedIri, resolved::ResolvedContext};
 use libra_ngsi_ld_operation::{
     path::API_PREFIX,
     resource::{Resource, ResourceId},
 };
 use libra_ngsi_ld_representation::accept::MediaType;
 use libra_tenant::TENANT_HEADER;
-use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use percent_encoding::{AsciiSet, CONTROLS, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, redirect::Policy};
 use std::{sync::Arc, time::Duration};
 use url::Url;
@@ -46,6 +46,18 @@ const PATH_SEGMENT: &AsciiSet = &CONTROLS
     .add(b'\\')
     .add(b'^')
     .add(b'|');
+
+/// Characters that must not survive into a query value: all but the unreserved ones (RFC 3986).
+///
+/// An IRI carries `:`, `/`, `#` and often `&` or `=`, and each would end the value, start a
+/// fragment or start another parameter if it went raw.
+const QUERY_VALUE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+
+/// The characters a selector of entity types reads as its own syntax (NGSI-LD clause 4.17).
+///
+/// A type whose IRI holds one cannot be named in a selector without being read as two names or
+/// a group of them.
+const SELECTOR_SYNTAX: [char; 5] = [',', ';', '|', '(', ')'];
 
 /// Which representation of an entity the pre-flight reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +121,14 @@ const REGISTRATION_ADDRESS: ResourceAddress = ResourceAddress {
     query: None,
 };
 
-/// Fetches entities from the broker so a layer can judge a by-id request against them.
+/// `GET /attributes?details=true` (NGSI-LD clause 5.7.9), under the API root.
+const ATTRIBUTE_DETAILS: &str = "/attributes?details=true";
+
+/// `GET /entities` (NGSI-LD clause 5.7.2), under the API root.
+const ENTITIES: &str = "/entities";
+
+/// Fetches from the broker what a layer judges a request against: the entity or registration a
+/// by-id request addresses, or the entity types that hold each attribute.
 #[derive(Debug, Clone)]
 pub struct Preflight {
     /// One client, held for the life of the layer, rather than one per request.
@@ -213,6 +232,60 @@ impl Preflight {
         self.fetch(self.url_for(REGISTRATION_ADDRESS, id)?, headers).await
     }
 
+    /// Fetches the detailed attribute list (NGSI-LD clause 5.7.9): every attribute, with the entity
+    /// types whose instances have it.
+    ///
+    /// The attribute list (clause 5.7.8) names attributes and not the types that hold them, so a
+    /// layer that lists an attribute only when a type it allows holds it reads those types here.
+    /// The tenant is carried across and the request's context is not, for the same reasons as
+    /// [`Preflight::entity`], so the answer is read under [`Preflight::answer_context`] too.
+    ///
+    /// # Errors
+    ///
+    /// As [`Preflight::entity`].
+    pub async fn attribute_details(&self, headers: &HeaderMap) -> Result<Value, PreflightError> {
+        let broker = self.broker_url.as_str().trim_end_matches('/');
+
+        self.fetch(Url::parse(&format!("{broker}{API_PREFIX}{ATTRIBUTE_DETAILS}"))?, headers).await
+    }
+
+    /// Fetches up to `limit` entities of the given types that have `attribute` (NGSI-LD clause
+    /// 5.7.2), with that attribute alone.
+    ///
+    /// The attribute index (clauses 5.7.8 to 5.7.10) names the types whose instances have an
+    /// attribute, and an entity of an allowed and a forbidden type counts for both, so an
+    /// attribute listed under an allowed type may be held only by entities the restriction
+    /// withholds. A layer that lists such an attribute only when an entity it shows holds it reads
+    /// the holders here.
+    ///
+    /// The query names the attribute in `attrs`, which matches only entities that have it (clause
+    /// 6.4.3.2), and not in `q`, whose attribute names are terms (clause 4.9): the pre-flight carries
+    /// no context to define one, and an IRI is not one. Each type is named by its IRI, as clause
+    /// 4.17 allows. When one of them cannot be written in a selector, the query names no type and
+    /// matches every entity that has the attribute. The tenant is carried across and the request's
+    /// context is not, for the same reasons as [`Preflight::entity`], so the answer is read under
+    /// [`Preflight::answer_context`] too.
+    ///
+    /// # Errors
+    ///
+    /// As [`Preflight::entity`].
+    pub async fn entities_holding(&self, attribute: &ExpandedIri, types: &[ExpandedIri], limit: usize, headers: &HeaderMap) -> Result<Value, PreflightError> {
+        let broker = self.broker_url.as_str().trim_end_matches('/');
+        let mut parameters = Vec::with_capacity(3);
+
+        if !types.is_empty() && !types.iter().any(|name| name.as_str().contains(SELECTOR_SYNTAX)) {
+            let selector: Vec<String> = types.iter().map(|name| utf8_percent_encode(name.as_str(), QUERY_VALUE).to_string()).collect();
+            parameters.push(format!("type={}", selector.join(",")));
+        }
+
+        parameters.push(format!("attrs={}", utf8_percent_encode(attribute.as_str(), QUERY_VALUE)));
+        parameters.push(format!("limit={limit}"));
+
+        let query = parameters.join("&");
+
+        self.fetch(Url::parse(&format!("{broker}{API_PREFIX}{ENTITIES}?{query}"))?, headers).await
+    }
+
     /// Reads one JSON document from the broker.
     async fn fetch(&self, url: Url, headers: &HeaderMap) -> Result<Value, PreflightError> {
         let mut pending = self.client.get(url).header(ACCEPT, MediaType::JsonLd.as_str());
@@ -290,7 +363,7 @@ mod tests {
         Mock,
         MockServer,
         ResponseTemplate,
-        matchers::{header, method, path, query_param_is_missing},
+        matchers::{header, method, path, query_param, query_param_is_missing},
     };
 
     /// A stand-in for the core context, reduced to the vocabulary it expands undefined names into.
@@ -385,6 +458,108 @@ mod tests {
             Some(json!({ "id": "urn:r:1", "type": "ContextSourceRegistration" }))
         );
         assert!(!carried_a_credential(&server).await);
+    }
+
+    #[tokio::test]
+    async fn the_detailed_attribute_list_is_read_in_the_callers_tenant_and_under_no_context_of_theirs() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ngsi-ld/v1/attributes"))
+            .and(query_param("details", "true"))
+            .and(header(ACCEPT, "application/ld+json"))
+            .and(header(TENANT_HEADER, "acme"))
+            .respond_with(json_ld(
+                r#"[{"id":"ngsi-ld:default-context/speed","type":"Attribute","typeNames":["Vehicle"]}]"#,
+            ))
+            .mount(&server)
+            .await;
+
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024, core()).expect("the client should build");
+        let mut headers = HeaderMap::new();
+        headers.insert(TENANT_HEADER, HeaderValue::from_static("acme"));
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer abc"));
+        headers.insert(
+            LINK,
+            HeaderValue::from_static("<https://example.test/context.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
+        );
+
+        assert_eq!(
+            preflight.attribute_details(&headers).await.ok(),
+            Some(json!([{ "id": "ngsi-ld:default-context/speed", "type": "Attribute", "typeNames": ["Vehicle"] }]))
+        );
+        let received = server.received_requests().await.unwrap_or_default();
+        assert!(received.iter().all(|request| !request.headers.contains_key(LINK)));
+        assert!(!carried_a_credential(&server).await);
+    }
+
+    /// The query string the broker received, as it was written on the wire.
+    async fn raw_queries(server: &MockServer) -> Vec<String> {
+        let received = server.received_requests().await.unwrap_or_default();
+
+        received.iter().map(|request| request.url.query().unwrap_or_default().to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn the_holders_of_an_attribute_are_read_by_iri_in_the_callers_tenant_and_under_no_context_of_theirs() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ngsi-ld/v1/entities"))
+            .and(header(ACCEPT, "application/ld+json"))
+            .and(header(TENANT_HEADER, "acme"))
+            .respond_with(json_ld(r#"[{"id":"urn:e:1","type":"Vehicle"}]"#))
+            .mount(&server)
+            .await;
+
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024, core()).expect("the client should build");
+        let mut headers = HeaderMap::new();
+        headers.insert(TENANT_HEADER, HeaderValue::from_static("acme"));
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer abc"));
+        headers.insert(
+            LINK,
+            HeaderValue::from_static("<https://example.test/context.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\""),
+        );
+        let types = [
+            ExpandedIri::new("https://uri.fiware.org/ns/data-models#Vehicle"),
+            ExpandedIri::new("https://example.test/a&b=c#Car"),
+        ];
+
+        let answer = preflight
+            .entities_holding(&ExpandedIri::new("https://uri.fiware.org/ns/data-models#alarmCode"), &types, 51, &headers)
+            .await;
+
+        assert_eq!(answer.ok(), Some(json!([{ "id": "urn:e:1", "type": "Vehicle" }])));
+        assert_eq!(
+            raw_queries(&server).await,
+            vec![
+                "type=https%3A%2F%2Furi.fiware.org%2Fns%2Fdata-models%23Vehicle,https%3A%2F%2Fexample.test%2Fa%26b%3Dc%23Car\
+                 &attrs=https%3A%2F%2Furi.fiware.org%2Fns%2Fdata-models%23alarmCode&limit=51"
+                    .replace(char::is_whitespace, "")
+            ],
+            "each IRI is one value, and the selector's commas separate them"
+        );
+        let received = server.received_requests().await.unwrap_or_default();
+        assert!(received.iter().all(|request| !request.headers.contains_key(LINK)));
+        assert!(!carried_a_credential(&server).await);
+    }
+
+    #[tokio::test]
+    async fn a_type_the_selector_cannot_name_leaves_the_selection_out() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/ngsi-ld/v1/entities"))
+            .respond_with(json_ld("[]"))
+            .mount(&server)
+            .await;
+        let preflight = Preflight::new(Url::parse(&server.uri()).expect("a URL"), 1024, core()).expect("the client should build");
+        let types = [
+            ExpandedIri::new("https://uri.fiware.org/ns/data-models#Vehicle"),
+            ExpandedIri::new("urn:type:(a|b)"),
+        ];
+
+        let answer = preflight.entities_holding(&ExpandedIri::new("urn:attr:x"), &types, 51, &HeaderMap::new()).await;
+
+        assert_eq!(answer.ok(), Some(json!([])));
+        assert_eq!(raw_queries(&server).await, vec!["attrs=urn%3Aattr%3Ax&limit=51".to_owned()]);
     }
 
     #[tokio::test]

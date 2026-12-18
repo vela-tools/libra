@@ -270,6 +270,13 @@ mod tests {
     }
 
     #[test]
+    fn a_case_variant_of_details_is_refused() {
+        // The entity type layer reads `details` to decide whether an attribute list needs its types
+        // fetched beside it.
+        assert!(case_variant("Details=true"));
+    }
+
+    #[test]
     fn two_unknown_parameters_differing_only_in_case_are_refused() {
         assert!(case_variant("vendorFlag=1&VENDORFLAG=2"));
     }

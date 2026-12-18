@@ -20,7 +20,13 @@ A read by identifier names no type, so it is judged by the entity the broker hol
 
 The pre-flight carries the request's tenant and none of its `@context`, whether the request sent that context inline or in a `Link` header. The broker therefore answers under the core context alone, and Libra reads the stored type under that same context. The context a request carries decides what the request's own names mean. It never changes which type a stored entity is taken to have. A type outside the default vocabulary comes back as its full IRI, which reads the same under every context, so an allowed entity stays allowed whichever context the caller uses. A registration that an update or a delete addresses is fetched and read the same way.
 
-`GET /types/{type}` naming a forbidden type is refused.
+`GET /types/{type}` naming a forbidden type is refused, and `/types` lists only the allowed types.
+
+An attribute is listed only when an allowed type holds it. An attribute that only forbidden types have says what those types carry, so it is left out of `/attributes` and its detailed form, and `GET /attributes/{attr}` answers it with the same `404` as an attribute the broker does not know. An attribute the broker lists with no types, as it may for one known only from a registration, is treated the same way. The plain `/attributes` list names no types, so Libra first reads the detailed list in the request's tenant, under no context of the request's, and keeps each name that an allowed type holds. That costs one more request to the broker.
+
+An attribute that an allowed type shares with a forbidden one is answered with only the allowed types in `typeNames`. Its `attributeCount` and `attributeTypes` are left out, because they count the forbidden type's instances too and the broker's answer cannot split them.
+
+An entity can have more than one type, and the index lists its attributes under each of them. An entity typed both `Vehicle` and `Vault` is withheld from a caller allowed only `Vehicle`, yet its attributes appear under `Vehicle`, and the index cannot tell them apart from the attributes a plain `Vehicle` has. So for each attribute that an allowed type shares with a forbidden one, Libra asks the broker for entities of the allowed types that have the attribute, in the request's tenant and under no context of the request's. The attribute stays listed only when one of those entities is one the caller may read. Otherwise it is treated as an attribute only forbidden types have, in all three forms. The type index lists the same attributes under the allowed type, in the `attributeNames` of `/types?details=true` and the `attributeDetails` of `GET /types/{type}`. Libra reads the detailed attribute list beside those requests to tell which attributes a forbidden type shares, and checks each of those the same way, for the one type it is listed under. Libra reads up to 51 such entities per check. When none of them is readable, the attribute is left out even if a readable entity further on has it, so the limit can hide an attribute the caller may see and never lists one they may not. Each shared attribute costs one more request to the broker, and when the broker cannot answer one, the read fails with `502`. An attribute that only allowed types hold is listed without that request. The `entityCount` of `GET /types/{type}` is passed on as the broker gives it, so it also counts entities that are withheld for having a forbidden type as well. [Known limitations](../security/known-limitations.md) covers it.
 
 ## Writes
 
@@ -56,5 +62,10 @@ allowed = ["Vehicle"]
 | `POST /entities` with `"type": "Building"` | `403` before the broker is reached |
 | `DELETE /entities?type=Vehicle` | `403`: a purge is refused under a type restriction |
 | `GET /types/Building` | `403` |
+| `GET /attributes`, where a `Building` has `floors` and a `Vehicle` has `speed` | lists `speed` and not `floors` |
+| `GET /attributes/floors` | `404`, same body as an attribute the broker does not know |
+| `GET /attributes/speed`, where a `Building` has `speed` too | `typeNames` of `["Vehicle"]`, without `attributeCount` or `attributeTypes` |
+| `GET /attributes`, where only an entity typed both `Vehicle` and `Building` has `alarmCode` | does not list `alarmCode` |
+| `GET /types/Vehicle`, where only an entity typed both `Vehicle` and `Building` has `alarmCode` | does not detail `alarmCode` |
 
 Context source registrations are judged by the types they register rather than by the request's `type`. See [context source registrations](context-source-registrations.md).

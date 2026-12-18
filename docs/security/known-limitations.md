@@ -44,6 +44,9 @@ These are behaviours of this release, not open defects. Each follows from the NG
 > **The type and attribute index is not narrowed by scope.** A caller restricted by scope alone reads the full `/types` and `/attributes` index, because the index carries no scope dimension to filter by (ETSI GS CIM 009 v1.9.1 clause 5.7.5). Type names and counts outside what the restriction allows are visible there. Hiding entity types takes an [entity type restriction](../policies/entity-type-restriction.md).
 
 > [!WARNING]
+> **The type index counts entities withheld for a second type.** An entity can have several types. Under an entity type restriction, one that has an allowed type and a forbidden one is withheld whole, but the type index still counts it under the allowed type. The `entityCount` of `GET /types/{type}` can therefore be higher than the number of entities of that type the caller can read, and `/types` lists an allowed type that only such entities have. NGSI-LD requires the count (ETSI GS CIM 009 v1.9.1 Table 5.2.26-1), and the broker's answer cannot split it. Neither answer names a forbidden type or one of the withheld entities' attributes. A deployment that must not disclose how many such entities exist leaves `discovery` out of the restricted policy's `resources`.
+
+> [!WARNING]
 > **ID tokens are accepted by default.** `[jwt] token-type` defaults to `"any"`, because many identity providers do not mark access tokens with `typ` `at+jwt` by default, and some (Microsoft Entra ID, Okta) cannot. Under that default, an ID token signed for the configured audience is accepted as an access token. Set `token-type = "at-jwt"` whenever the provider emits that type. [What a token must pass](../authentication/jwt.md#what-a-token-must-pass) lists every check.
 
 ## Reporting

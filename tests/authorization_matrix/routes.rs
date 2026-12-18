@@ -114,8 +114,14 @@ const CSOURCE_SUBSCRIPTION: &str =
 const CSOURCE_SUBSCRIPTIONS: &str =
     r#"[{"id":"urn:ngsi-ld:Subscription:2","type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"endpoint":{"uri":"http://notify.test"}}}]"#;
 const TYPE_LIST: &str = r#"{"id":"urn:ngsi-ld:EntityTypeList:1","type":"EntityTypeList","typeList":["Vehicle"]}"#;
-const TYPE_INFO: &str = r#"{"id":"https://uri.etsi.org/ngsi-ld/default-context/Vehicle","type":"EntityTypeInfo","typeName":"Vehicle","entityCount":1,"attributeDetails":[{"id":"https://uri.etsi.org/ngsi-ld/default-context/speed","type":"Attribute","attributeName":"speed","attributeTypes":["Property"]}]}"#;
-const ATTRIBUTE_LIST: &str = r#"{"id":"urn:ngsi-ld:AttributeList:1","type":"AttributeList","attributeList":["speed"]}"#;
+/// The answer to `/attributes` and to `/types/{type}`: the detailed attribute list (NGSI-LD 5.7.9).
+///
+/// The stand-in answers every request with one body, and under an entity type restriction a read of
+/// the attribute list or of one type goes after a pre-flight for the detailed attribute list. Only
+/// that form answers both, and the proxy narrows an answer by its shape rather than by what was
+/// asked.
+const ATTRIBUTE_DETAILS: &str =
+    r#"[{"id":"https://uri.etsi.org/ngsi-ld/default-context/speed","type":"Attribute","attributeName":"speed","typeNames":["Vehicle"]}]"#;
 const ATTRIBUTE: &str =
     r#"{"id":"https://uri.etsi.org/ngsi-ld/default-context/speed","type":"Attribute","attributeName":"speed","attributeCount":1,"typeNames":["Vehicle"]}"#;
 const CONTEXT: &str = r#"{"@context":{"speed":"https://example.test/speed"}}"#;
@@ -485,8 +491,8 @@ pub fn all() -> Vec<Route> {
             restricted!(scope: F, entity_type: F, time: F, attribute: F, aggregation: FORBIDDEN),
         ),
         route("6.25.3.1", Method::GET, "/ngsi-ld/v1/types", None, TYPE_LIST, OPEN),
-        route("6.26.3.1", Method::GET, "/ngsi-ld/v1/types/Vehicle", None, TYPE_INFO, OPEN),
-        route("6.27.3.1", Method::GET, "/ngsi-ld/v1/attributes", None, ATTRIBUTE_LIST, OPEN),
+        route("6.26.3.1", Method::GET, "/ngsi-ld/v1/types/Vehicle", None, ATTRIBUTE_DETAILS, OPEN),
+        route("6.27.3.1", Method::GET, "/ngsi-ld/v1/attributes", None, ATTRIBUTE_DETAILS, OPEN),
         route("6.28.3.1", Method::GET, "/ngsi-ld/v1/attributes/speed", None, ATTRIBUTE, OPEN),
         route(
             "6.29.3.1",
