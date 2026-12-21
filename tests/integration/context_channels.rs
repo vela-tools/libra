@@ -332,3 +332,28 @@ fn two_context_links_are_refused() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(upstream.last_request().is_none());
 }
+
+#[test]
+fn a_context_link_behind_a_repeated_rel_is_refused() {
+    let stack = require_stack!(group::JSON_LD_CONTEXTS);
+    let host = Origin::serving("application/ld+json", CONTEXT);
+    let upstream = Origin::serving("application/json", "{}");
+    let proxy = proxy_for(&stack, &host, &upstream);
+
+    // RFC 8288 has a parser ignore every `rel` after the first, which makes this no context link to
+    // Libra. A broker that reads every `rel` applies the context anyway, so the header is refused
+    // rather than forwarded under a context nothing checked.
+    let link = format!(
+        "<{}/context.jsonld>; rel=\"alternate\"; rel=\"{LINK_RELATION}\"; type=\"application/ld+json\"",
+        host.url()
+    );
+    let response = proxy
+        .get("/ngsi-ld/v1/entities?type=Vehicle")
+        .header("Link", link)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(upstream.last_request().is_none());
+}

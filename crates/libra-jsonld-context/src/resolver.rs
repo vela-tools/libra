@@ -644,6 +644,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_context_link_with_a_repeated_rel_is_refused_whichever_comes_first() {
+        // Read by RFC 8288, the first is no context link and the request would resolve against the
+        // core context alone, while a broker reading every `rel` applies the context unchecked.
+        let hidden = "<https://example.test/a.jsonld>; rel=\"alternate\"; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"";
+        let shown = "<https://example.test/a.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\"; rel=\"alternate\"; type=\"application/ld+json\"";
+        // The other way round: Libra read the second `rel` as the only one, a broker the empty first.
+        let bare = "<https://example.test/a.jsonld>; rel; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"";
+
+        assert!(matches!(with_links(&[hidden]).await, Err(ContextError::MalformedLinkHeader { .. })));
+        assert!(matches!(with_links(&[shown]).await, Err(ContextError::MalformedLinkHeader { .. })));
+        assert!(matches!(with_links(&[bare]).await, Err(ContextError::MalformedLinkHeader { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_context_link_with_a_repeated_type_is_refused() {
+        // A broker reading the last `type` would ignore the link that Libra applies.
+        let retyped = "<https://example.test/a.jsonld>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\"; type=\"text/html\"";
+
+        assert!(matches!(with_links(&[retyped]).await, Err(ContextError::MalformedLinkHeader { .. })));
+    }
+
+    #[tokio::test]
     async fn a_link_header_context_is_fetched_and_applied() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))

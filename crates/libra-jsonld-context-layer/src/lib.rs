@@ -636,6 +636,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_context_link_behind_a_repeated_rel_is_refused_rather_than_forwarded() {
+        // Libra reads the first `rel`, as RFC 8288 directs, and finds no context link here. A broker
+        // that reads every `rel` applies the context, which nothing checked against the allow-list.
+        let downstream = Downstream::new();
+        let service = layer(&JsonLd::default()).layer(handle(&downstream));
+
+        let request = Request::builder()
+            .uri("/ngsi-ld/v1/entities")
+            .header(
+                LINK,
+                format!("<https://not-allowed.test/ctx.jsonld>; rel=\"alternate\"; rel=\"{CONTEXT_RELATION}\"; type=\"application/ld+json\""),
+            )
+            .body(Body::empty())
+            .unwrap();
+
+        let response = service.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(downstream.calls.load(Ordering::SeqCst), 0, "the header must not reach the broker");
+    }
+
+    #[tokio::test]
     async fn a_malformed_link_header_is_refused_rather_than_ignored() {
         let downstream = Downstream::new();
         let service = layer(&JsonLd::default()).layer(handle(&downstream));

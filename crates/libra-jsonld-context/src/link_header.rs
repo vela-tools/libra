@@ -39,6 +39,25 @@ pub enum ParamName {
     Extension(String),
 }
 
+impl ParamName {
+    /// The name of a parameter RFC 8288 allows only once in a link-value, or `None` for one that
+    /// may repeat.
+    ///
+    /// `rel` (section 3.3) and `media`, `title`, `title*` and `type` (section 3.4.1) must not appear
+    /// more than once, and the RFC has a parser ignore every occurrence after the first. It says
+    /// nothing of the kind for `anchor` or `rev`, and a repeated `hreflang` lists several languages.
+    const fn once_only(&self) -> Option<&'static str> {
+        match self {
+            Self::Rel => Some("rel"),
+            Self::Media => Some("media"),
+            Self::Title => Some("title"),
+            Self::TitleExtended => Some("title*"),
+            Self::Type => Some("type"),
+            Self::Anchor | Self::Rev | Self::Hreflang | Self::Extension(_) => None,
+        }
+    }
+}
+
 /// One link-value from a `Link` header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
@@ -51,6 +70,8 @@ pub struct Link {
 
 impl Link {
     /// The first value of `name`, if present.
+    ///
+    /// For a parameter RFC 8288 allows only once, a link-value from [`parse`] has no other value.
     #[must_use]
     pub fn param(&self, name: &ParamName) -> Option<&str> {
         self.params.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
@@ -87,7 +108,7 @@ pub struct MalformedLink {
 ///
 /// Returns [`MalformedLink`] if the header contains anything that is not a link-value: text
 /// outside angle brackets, a target with no closing bracket, or a target that is not a URI
-/// reference.
+/// reference. A link-value that repeats a parameter RFC 8288 allows only once is refused too.
 pub fn parse(header: &str) -> Result<Vec<Link>, MalformedLink> {
     let mut links = Vec::new();
     let mut rest = header;
@@ -119,13 +140,38 @@ pub fn parse(header: &str) -> Result<Vec<Link>, MalformedLink> {
         // Parameters run to the comma that separates this link-value from the next, but a comma
         // inside a quoted string belongs to the parameter, not to the header.
         let (params_text, remainder) = split_at_unquoted_comma(tail);
+        let params = parse_params(params_text);
+        refuse_repeats(&params)?;
 
-        links.push(Link {
-            target,
-            params: parse_params(params_text),
-        });
+        links.push(Link { target, params });
         rest = remainder;
     }
+}
+
+/// Refuses a link-value that repeats a parameter RFC 8288 allows only once.
+///
+/// The RFC has a parser ignore every occurrence after the first, and Libra does. A broker that reads
+/// a later one takes the same link-value apart differently. Antares 0.3.0 finds a context link in
+/// `rel="alternate"; rel="http://www.w3.org/ns/json-ld#context"`, where Libra finds none, and applies
+/// a context that was never checked against the allow-list. A broker reading the last of two `type`
+/// parameters would likewise ignore a context link that Libra applies. Neither occurrence can be
+/// taken without guessing at the broker, so the header is refused.
+fn refuse_repeats(params: &[(ParamName, String)]) -> Result<(), MalformedLink> {
+    let mut seen = Vec::new();
+
+    for (name, _) in params {
+        let Some(once_only) = name.once_only() else {
+            continue;
+        };
+        if seen.contains(&name) {
+            return Err(MalformedLink {
+                reason: format!("a link-value repeats the {once_only} parameter, which RFC 8288 allows only once"),
+            });
+        }
+        seen.push(name);
+    }
+
+    Ok(())
 }
 
 /// Splits at the first comma that is not inside a quoted string.
@@ -163,9 +209,14 @@ fn parse_params(text: &str) -> Vec<(ParamName, String)> {
         let (segment, remainder) = split_at_unquoted_semicolon(trimmed);
         rest = remainder;
 
-        let Some((name, value)) = segment.split_once('=') else {
+        if segment.trim().is_empty() {
             continue;
-        };
+        }
+
+        // A parameter may have no value (RFC 8288 section 3), and one without is still there. A
+        // bare `rel` dropped here would leave a later `rel` looking like the first, where a parser
+        // that reads `rel` as empty finds no relation at all.
+        let (name, value) = segment.split_once('=').unwrap_or((segment, ""));
 
         // The `Extension` variant is the parse default, so the parse cannot fail.
         let Ok(name) = ParamName::from_str(&name.trim().to_ascii_lowercase());
@@ -338,5 +389,72 @@ mod tests {
     fn an_empty_header_yields_nothing() {
         assert_eq!(parse("").unwrap(), [] as [_; 0]);
         assert_eq!(parse("   ").unwrap(), [] as [_; 0]);
+    }
+
+    #[test]
+    fn a_context_relation_behind_a_repeated_rel_is_an_error() {
+        // RFC 8288 has a parser ignore the second `rel`, which makes this no context link. A broker
+        // that reads every `rel` applies it as one, and the context goes unchecked.
+        let error = parse(r#"<https://a.test/one.jsonld>; rel="alternate"; rel="http://www.w3.org/ns/json-ld#context"; type="application/ld+json""#)
+            .expect_err("a repeated rel must not be read either way");
+
+        assert!(error.reason.contains("the rel parameter"), "{}", error.reason);
+    }
+
+    #[test]
+    fn every_parameter_allowed_only_once_is_an_error_when_repeated() {
+        for name in ["rel", "media", "title", "title*", "type"] {
+            let error = parse(&format!(r#"<https://a.test/one.jsonld>; {name}="one"; {name}="two""#)).expect_err("RFC 8288 allows this parameter only once");
+
+            assert!(error.reason.contains(&format!("the {name} parameter")), "{}", error.reason);
+        }
+    }
+
+    #[test]
+    fn a_repeat_is_found_whatever_the_case_of_its_name() {
+        assert!(parse(r#"<https://a.test/one.jsonld>; rel="alternate"; REL="ctx""#).is_err());
+        assert!(parse(r#"<https://a.test/one.jsonld>; rel="ctx"; Type="text/html"; TYPE="application/ld+json""#).is_err());
+    }
+
+    #[test]
+    fn a_parameter_without_a_value_is_kept_empty() {
+        let links = parse(r#"<https://a.test/one.jsonld>; crossorigin; rel="ctx""#).unwrap();
+
+        assert_eq!(links[0].param(&ParamName::Extension("crossorigin".to_owned())), Some(""));
+        assert_eq!(links[0].param(&ParamName::Rel), Some("ctx"));
+    }
+
+    #[test]
+    fn a_bare_rel_counts_as_the_first_rel() {
+        // Read by RFC 8288, the empty `rel` is the one that counts and this is no context link.
+        // Dropping it would leave the second looking like the only one.
+        let error = parse(r#"<https://a.test/one.jsonld>; rel; rel="http://www.w3.org/ns/json-ld#context"; type="application/ld+json""#)
+            .expect_err("a bare rel is an occurrence of rel");
+
+        assert!(error.reason.contains("the rel parameter"), "{}", error.reason);
+    }
+
+    #[test]
+    fn a_repeat_in_any_link_value_fails_the_whole_header() {
+        assert!(parse(r#"<https://a.test/next>; rel="next", <https://a.test/one.jsonld>; rel="alternate"; rel="ctx""#).is_err());
+    }
+
+    #[test]
+    fn the_same_parameter_on_two_link_values_is_not_a_repeat() {
+        let links = parse(r#"<https://a.test/one.jsonld>; rel="ctx"; type="a/b", <https://a.test/two.jsonld>; rel="ctx"; type="a/b""#).unwrap();
+
+        assert_eq!(links.len(), 2);
+    }
+
+    #[test]
+    fn a_parameter_that_may_repeat_keeps_every_value() {
+        let links = parse(
+            r#"<https://a.test/one.jsonld>; rel="ctx"; hreflang="en"; hreflang="de"; anchor="https://a.test/a"; anchor="https://a.test/b"; x-custom="1"; x-custom="2""#,
+        )
+        .unwrap();
+
+        for name in [ParamName::Hreflang, ParamName::Anchor, ParamName::Extension("x-custom".to_owned())] {
+            assert_eq!(links[0].params.iter().filter(|(key, _)| *key == name).count(), 2, "{name:?}");
+        }
     }
 }
