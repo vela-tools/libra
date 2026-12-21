@@ -38,7 +38,7 @@ libra-jsonld-term-expansion.workspace = true
 libra-ngsi-ld-representation-layer.workspace = true
 http-body-util = "0.1.5"
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 wiremock = "0.6.5"
 
 [lints]

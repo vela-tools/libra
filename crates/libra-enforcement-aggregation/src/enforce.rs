@@ -1,7 +1,6 @@
 //! Deciding whether a temporal read aggregates the way its policy requires.
 
 use crate::error::AggregationError;
-use jiff::SpanRelativeTo;
 use libra_ngsi_ld_query::aggregation::{AggregationMethod, AggregationPeriod};
 use libra_ngsi_ld_representation::representation::TemporalRepresentation;
 use libra_policy_model::{
@@ -9,6 +8,7 @@ use libra_policy_model::{
     aggregation_grid::AggregationGrid,
     duration::IsoDuration,
 };
+use tempora::utc_without_leap_seconds::{self, LengthError};
 
 /// The aggregation a temporal read asked for, gathered from every place it could have written it.
 ///
@@ -126,17 +126,17 @@ fn check_periods(minimum: &IsoDuration, periods: &[AggregationPeriod]) -> Result
     for period in periods {
         // Weeks and days are 7 and 1 times 24 hours, as they are in the policy's own minimum.
         // Years and months have no fixed length, so they cannot be compared at all.
-        let length = period
-            .span()
-            .to_duration(SpanRelativeTo::days_are_24_hours())
-            .map_err(|_| AggregationError::IncomparablePeriod {
-                period: period.span().to_string(),
-            })?;
-
-        let shortfall = match u64::try_from(length.as_secs()) {
-            Ok(seconds) if seconds < minimum.as_secs() => Some(PeriodShortfall::TooShort),
-            Err(_) => Some(PeriodShortfall::TooShort),
-            Ok(seconds) if length.subsec_nanos() != 0 || !AggregationGrid::new(minimum).divides(seconds) => Some(PeriodShortfall::OffGrid),
+        let shortfall = match utc_without_leap_seconds::length(period.duration()) {
+            Err(LengthError::CalendarMonths) => {
+                return Err(AggregationError::IncomparablePeriod {
+                    period: period.duration().to_string(),
+                });
+            }
+            // Finer than a nanosecond, or longer than a `Duration` holds. Libra cannot show such a
+            // period is a whole number of minimum periods, so it is treated as one that is not.
+            Err(_) => Some(PeriodShortfall::OffGrid),
+            Ok(length) if length < minimum.as_duration() => Some(PeriodShortfall::TooShort),
+            Ok(length) if length.subsec_nanos() != 0 || !AggregationGrid::new(minimum).divides(length.as_secs()) => Some(PeriodShortfall::OffGrid),
             Ok(_) => None,
         };
 
@@ -278,6 +278,7 @@ mod tests {
 
         assert_eq!(enforce(&policy, &aggregated(&[AggregationMethod::Avg], &["PT60M"])), Ok(Enforcement::Allowed));
         assert_eq!(enforce(&policy, &aggregated(&[AggregationMethod::Avg], &["P1D"])), Ok(Enforcement::Allowed));
+        assert_eq!(enforce(&policy, &aggregated(&[AggregationMethod::Avg], &["P0.5D"])), Ok(Enforcement::Allowed));
         assert!(matches!(
             enforce(&policy, &aggregated(&[AggregationMethod::Avg], &["PT59M"])),
             Ok(Enforcement::RaisePeriod { .. })
@@ -288,7 +289,7 @@ mod tests {
     fn a_period_that_is_not_a_whole_number_of_minimum_periods_is_off_the_grid() {
         let policy = restriction(HOURLY_AVERAGES);
 
-        for period in ["PT90M", "PT1H30S"] {
+        for period in ["PT90M", "PT1H30S", "PT1.5H", "PT3600.5S", "PT3600.0000000001S", "PT99999999999999999999S"] {
             assert_eq!(
                 enforce(&policy, &aggregated(&[AggregationMethod::Avg], &[period])),
                 Ok(Enforcement::RaisePeriod {
@@ -312,6 +313,14 @@ mod tests {
                 "{period}"
             );
         }
+    }
+
+    #[test]
+    fn an_incomparable_period_is_named_in_its_canonical_form() {
+        assert_eq!(
+            enforce(&restriction(HOURLY_AVERAGES), &aggregated(&[AggregationMethod::Avg], &["P01Y0,5M"])),
+            Err(AggregationError::IncomparablePeriod { period: "P1Y0.5M".to_owned() })
+        );
     }
 
     #[test]

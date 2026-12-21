@@ -228,8 +228,10 @@ mod tests {
     #[test]
     fn an_enormous_duration_is_refused_at_load() {
         // A duration past what a timestamp can be moved by does not load, so it can never reach the
-        // window arithmetic on the request path.
-        assert!(toml::from_str::<TimeRestriction>("type = \"relative\"\nduration = \"PT99999999999999H\"").is_err());
+        // window arithmetic on the request path. One longer than a `Duration` holds does not parse,
+        // and one that parses is wider than a century, which the policy store refuses.
+        assert!(toml::from_str::<TimeRestriction>("type = \"relative\"\nduration = \"PT99999999999999999999H\"").is_err());
+        assert!(!restriction("type = \"relative\"\nduration = \"PT99999999999999H\"").is_satisfiable());
     }
 
     #[test]

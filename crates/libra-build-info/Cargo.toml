@@ -11,7 +11,7 @@ build = "build.rs"
 
 [dependencies]
 axum = "0.8.9"
-human-panic = "2.0.8"
+human-panic = "2.0.9"
 iri-rs = { version = "4.1.1", features = ["static"] }
 serde = { version = "1.0.230", features = ["derive"] }
 shadow-rs = { version = "2.0.0", default-features = false }

@@ -15,7 +15,7 @@ libra-json-body.workspace = true
 libra-jsonld-term-expansion.workspace = true
 futures = "0.3.34"
 iri-rs = { version = "4.1.1", features = ["static"] }
-jsonld = { version = "0.29.2", features = ["ahash"] }
+jsonld = { version = "0.31.0", features = ["ahash"] }
 jstrict = "0.16.2"
 mediatype = "0.23.0"
 moka = { version = "0.12.16", features = ["future"] }
@@ -23,7 +23,7 @@ percent-encoding = "2.3.2"
 reqwest = { version = "0.13.5", features = ["json"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["time"] }
+tokio = { version = "1.55.0", features = ["time"] }
 tracing = "0.1.45"
 url = "2.5.9"
 url-macro = "0.2.6"
@@ -35,7 +35,7 @@ reqwest = { version = "0.13.5", features = ["blocking", "json"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt", "time"] }
 wiremock = "0.6.5"
 
 [lints]

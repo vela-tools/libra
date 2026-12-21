@@ -4,7 +4,7 @@
 //! that matches nothing: it is a policy whose author believed it was in force. Refusing to start
 //! is the only outcome that does not quietly widen access.
 
-use crate::policy::PolicyId;
+use crate::{duration::DurationError, policy::PolicyId};
 use libra_jsonld_term_expansion::name::Term;
 use libra_ngsi_ld_query::error::QueryError;
 use thiserror::Error;
@@ -126,12 +126,12 @@ pub enum ValueError {
     },
 
     /// A duration is not an ISO 8601 duration Libra can compare.
-    #[error("'{value}' is not a usable ISO 8601 duration: {reason}")]
+    #[error("'{value}' is not a usable duration: {reason}")]
     Duration {
         /// What was written.
         value: String,
         /// Why it was refused.
-        reason: &'static str,
+        reason: DurationError,
     },
 
     /// A restriction's allow list is empty.
