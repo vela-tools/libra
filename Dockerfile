@@ -1,4 +1,4 @@
-FROM rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS chef
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS chef
 
 # The cargo tools the build runs, as their release binaries, each checked against the checksum of the
 # release asset. cargo-chef caches the dependency build. cargo-auditable embeds the binary's
@@ -58,7 +58,7 @@ FROM chef AS rootfs
 RUN mkdir -p /rootfs/etc/libra/policies /rootfs/var/lib/libra
 
 # glibc, libgcc_s, CA certificates and time zone data. No shell, no package manager.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 
 # The key store and the policy directory belong to the user Libra runs as, never to root: whoever
 # can write either one decides who gets in.
