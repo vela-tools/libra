@@ -3,7 +3,8 @@ name: release
 # Libra ships as a container image and nothing else, so a release is the image plus a GitHub release
 # that names it. No binary archives are published. The release carries what describes the image: an
 # SPDX and a CycloneDX SBOM of each platform image, the OpenVEX document of the commit, and the
-# broker support matrix of the release as a PDF report.
+# broker support matrix of the release as a PDF report. Every attached file carries a build
+# provenance attestation of this workflow.
 
 on:
   push:
@@ -50,7 +51,9 @@ jobs:
     needs: image
     runs-on: ubuntu-latest
     permissions:
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,6 +74,13 @@ jobs:
         with:
           name: broker-support-report
           path: dist
+
+      # A build provenance attestation of every file the release carries, signed through Sigstore,
+      # so a download can be checked against this workflow and the tag it ran on.
+      - name: Attest the release files
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*
 
       # A pre-release lists the changes since the release tag before it. A stable release lists
       # everything since the stable release before it, folding in the pre-releases between.
@@ -155,6 +165,14 @@ jobs:
             echo "## Broker support"
             echo
             echo "What the integration suite found this release to do through each NGSI-LD broker it is tested against, test by test, is attached as \`libra-broker-support-${GITHUB_REF_NAME}.pdf\`."
+            echo
+            echo "## Attached files"
+            echo
+            echo "Every file attached here carries a build provenance attestation of the workflow that built it from this tag:"
+            echo
+            echo '```sh'
+            echo "gh attestation verify <file> --repo ${GITHUB_REPOSITORY} --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/release.yaml --source-ref refs/tags/${GITHUB_REF_NAME}"
+            echo '```'
           } >> release-body.md
 
       - name: Create release
