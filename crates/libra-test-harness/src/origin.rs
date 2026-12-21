@@ -116,7 +116,28 @@ impl Origin {
     /// Panics if no port can be bound.
     #[must_use]
     pub fn replying(canned: &CannedResponse) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port should be bindable");
+        Self::start("127.0.0.1", "127.0.0.1", canned)
+    }
+
+    /// Starts an origin a broker can reach, answering everything with `body` under `content_type`,
+    /// as `200 OK`.
+    ///
+    /// A broker fetches a context a request names itself, from inside its container. So this origin
+    /// listens on every interface, and its address names `host.docker.internal`, which every broker
+    /// stack maps to the host. The proxy runs on the host, where that name need not resolve, so the
+    /// address is for the broker alone.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no port can be bound.
+    #[must_use]
+    pub fn serving_brokers(content_type: &str, body: &str) -> Self {
+        Self::start("0.0.0.0", "host.docker.internal", &CannedResponse::ok(content_type, body))
+    }
+
+    /// Starts an origin listening on `interface`, addressed as `host`.
+    fn start(interface: &str, host: &str, canned: &CannedResponse) -> Self {
+        let listener = TcpListener::bind((interface, 0)).expect("an ephemeral port should be bindable");
         let port = listener.local_addr().expect("the bound address should be readable").port();
         listener.set_nonblocking(true).expect("the listener should accept without blocking");
 
@@ -131,7 +152,7 @@ impl Origin {
         });
 
         Self {
-            url: format!("http://127.0.0.1:{port}"),
+            url: format!("http://{host}:{port}"),
             recorded,
             running,
             response,
