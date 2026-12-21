@@ -2,7 +2,8 @@ name: release
 
 # Libra ships as a container image and nothing else, so a release is the image plus a GitHub release
 # that names it. No binary archives are published. The release carries what describes the image: an
-# SPDX and a CycloneDX SBOM of each platform image, and the OpenVEX document of the commit.
+# SPDX and a CycloneDX SBOM of each platform image, the OpenVEX document of the commit, and the
+# broker support matrix of the release as a PDF report.
 
 on:
   push:
@@ -63,6 +64,13 @@ jobs:
 
       - name: Stage the VEX document
         run: cp .vex/libra.openvex.json dist/libra.openvex.json
+
+      # Built by test.yaml, which docker.yaml runs before the image is built.
+      - name: Download the broker support report
+        uses: actions/download-artifact@v8
+        with:
+          name: broker-support-report
+          path: dist
 
       # A pre-release lists the changes since the release tag before it. A stable release lists
       # everything since the stable release before it, folding in the pre-releases between.
@@ -143,12 +151,16 @@ jobs:
             echo '```'
             echo
             echo "The image also carries an OpenVEX attestation, attached here as \`libra.openvex.json\`. Each platform image carries an SPDX and a CycloneDX SBOM, attached here as \`libra-linux-<architecture>.spdx.json\` and \`libra-linux-<architecture>.cdx.json\`. The licence texts of every crate the binary links are in the image, under \`/usr/share/doc/libra\`."
+            echo
+            echo "## Broker support"
+            echo
+            echo "What the integration suite found this release to do through each NGSI-LD broker it is tested against, test by test, is attached as \`libra-broker-support-${GITHUB_REF_NAME}.pdf\`."
           } >> release-body.md
 
       - name: Create release
         uses: ncipollo/release-action@v1
         with:
-          artifacts: "dist/libra-linux-*.spdx.json,dist/libra-linux-*.cdx.json,dist/libra.openvex.json"
+          artifacts: "dist/libra-linux-*.spdx.json,dist/libra-linux-*.cdx.json,dist/libra.openvex.json,dist/libra-broker-support-*.pdf"
           artifactErrorsFailBuild: true
           allowUpdates: true
           draft: false

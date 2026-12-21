@@ -32,7 +32,7 @@ An entity a test writes straight into the broker names the core context by the a
 
 Without the variables the suite skips, so that a developer without Docker can still run the rest of the workspace. A broker that is named but unreachable is a failure. It is never a skip, because a skip must never produce a green run for a service that is broken.
 
-CI runs one job per broker, all at once, and each job sets the variables. Scorpio's job refuses a change that fails it. The other brokers' jobs run on every change and report their failures without refusing the change, until they pass and are made to refuse it too. Adding a broker takes a stack in `tests/brokers`, the broker's kind in the test harness, and an entry in the CI matrix.
+CI runs one job per broker, all at once, and each job sets the variables. Scorpio's job refuses a change that fails it. The other brokers' jobs run on every change. A test that fails against one of them is failing in the support matrix and in the job's log, and the job still passes, so a broker known to fail does not mark every change red. A broker whose stack does not come up fails its job without refusing the change. Once a broker passes, its job is made to refuse a change that fails it too. Adding a broker takes a stack in `tests/brokers`, the broker's kind in the test harness, and an entry in the CI matrix.
 
 ### Broker support matrix
 
@@ -49,14 +49,23 @@ A run against one broker says more than which tests passed. Each test that runs 
 
 A test that passes without recording anything is supported, and a test that fails is failing, whatever it recorded before. Every other status is recorded by the test, together with the reason, where it names that broker's answer. Only a failing test fails the run.
 
-Each run writes its tests' statuses, and the broker's version, to the file `LIBRA_SUPPORT_REPORT` names, which a run replaces rather than adds to. The `support-matrix` tool sets the reports of several runs side by side. It writes a table of groups to read at a glance, with each group's tests and the reasons they recorded below it, and names each broker's version in its column heading:
+A test records its status when it lets go of the broker, so a test that never reached the broker records nothing: one that was skipped or filtered out, one that panicked before it reached the broker, and every test after the point where a run died. Where one broker's run records a test and another's does not, the test is failing against the other, with the reason that its run has no record of it, since nothing says it passed there. Every test therefore has a status against every broker. A broker whose run left no report at all is missing from the matrix.
+
+Each run writes its tests' statuses, and the broker's version, to the file `LIBRA_SUPPORT_REPORT` names, which a run replaces rather than adds to. The `support-matrix` tool sets the reports of several runs side by side. It writes a table of groups to read at a glance, with each group's tests and the reasons they recorded below it, and names each broker's version in its column heading. With `--records`, it also writes the records of all the runs, every test against every broker, to a file as JSON Lines:
 
 ```sh
 LIBRA_SUPPORT_REPORT=support/scorpio.jsonl LIBRA_INTEGRATION_BROKER=http://localhost:9090 LIBRA_INTEGRATION_BROKER_KIND=scorpio LIBRA_INTEGRATION_BROKER_VERSION=6.0.1 cargo test --test integration
-cargo run -p libra-test-harness --bin support-matrix -- support/*.jsonl > support-matrix.md
+cargo run -p libra-test-harness --bin support-matrix -- --records support-records.jsonl support/*.jsonl > support-matrix.md
 ```
 
 A test records its status where it binds to the broker, so a helper that two tests share does not bind to the broker itself: the two would be recorded as one. The tool refuses a report that records a test twice against one broker. CI writes every broker job's report and puts the matrix on the summary page of the workflow run, which is public, and attaches it as an artifact.
+
+CI also builds the matrix as a PDF report from those records, with Typst 0.15.1, and attaches it to the run as `broker-support-report`. A release attaches it as `libra-broker-support-<tag>.pdf`. The report opens with each broker's result, then counts each group's departures from supported against each broker, lists every departure with what the test recorded, and ends with every test against every broker. It names a test by its function name, so no two tests share one, and the build refuses records where two do. A run on a release tag names the report after the tag; any other run builds it as unreleased. It is dated by its commit, so two builds of one commit from the same records give the same file. To build it from a set of records, download its fonts, which are pinned and checked against their digests, then compile:
+
+```sh
+.github/support-report/fonts.sh fonts
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" typst compile --root . --font-path fonts --ignore-system-fonts --pdf-standard ua-1,a-2a --input reports=/support-records.jsonl .github/support-report/report.typ support-report.pdf
+```
 
 ## Authorization matrix
 
