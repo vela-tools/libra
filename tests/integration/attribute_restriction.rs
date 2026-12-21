@@ -80,6 +80,61 @@ fn an_omitted_attribute_is_absent_from_the_response() {
     assert!(!body.contains("location"), "the omitted attribute reached the caller: {body}");
 }
 
+/// A context written against release 1.0 of the core context, shaped as the Smart Data Models
+/// context is. It restates `description` and `title` with the core-vocabulary IRIs that release gave
+/// them, where release 1.9 gives them Dublin Core ones, and it restates the core terms an entity is
+/// built from, `datasetId` among them.
+const RELEASE_1_0_RESTATEMENT: &str = r#"{"@context":{
+    "description": "https://uri.etsi.org/ngsi-ld/description",
+    "title": "https://uri.etsi.org/ngsi-ld/title",
+    "id": "@id",
+    "type": "@type",
+    "Property": "https://uri.etsi.org/ngsi-ld/Property",
+    "value": "https://uri.etsi.org/ngsi-ld/hasValue",
+    "datasetId": {"@id": "https://uri.etsi.org/ngsi-ld/datasetId", "@type": "@id"},
+    "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/"
+}}"#;
+
+#[test]
+fn an_attribute_written_under_a_release_1_0_restatement_stays_omitted() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    // Libra reads the restatement under the protected core context, so `description` is the Dublin
+    // Core one whichever context wrote it. A broker that takes a context restating the core terms as
+    // one holding the core context, as Stellio does, appends no core context and files the attribute
+    // under the restated IRI instead, which a read without a context then names as
+    // `ngsi-ld:description`. The broker fetches the context itself when it stores the entity, so the
+    // context is served where the broker reaches it.
+    let context = Origin::serving_brokers("application/ld+json", RELEASE_1_0_RESTATEMENT);
+    let id = unique_id("Vehicle");
+    create(
+        &stack,
+        Some(TENANT),
+        &json!({
+            "@context": [format!("{}/context.jsonld", context.url())],
+            "id": id,
+            "type": "Vehicle",
+            "brand": { "type": "Property", "value": "Example" },
+            "description": { "type": "Property", "value": "withheld description" },
+            "title": { "type": "Property", "value": "withheld title" }
+        }),
+    );
+    let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"description\", \"title\"]");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
+
+    // No context on the read: the broker compacts against the core context alone.
+    let response = proxy
+        .get(&format!("/ngsi-ld/v1/entities/{id}"))
+        .header("NGSILD-Tenant", TENANT)
+        .bearer_auth(token("writer"))
+        .send()
+        .expect("the proxy should answer");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().unwrap_or_default();
+    assert!(body.contains("brand"), "everything not omitted should still be there: {body}");
+    assert!(!body.contains("withheld"), "an omitted attribute reached the caller: {body}");
+}
+
 #[test]
 fn a_pick_list_removes_everything_else() {
     let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);

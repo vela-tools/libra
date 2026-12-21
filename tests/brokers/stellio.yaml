@@ -1,5 +1,5 @@
 # Stellio, one of the brokers the integration suite runs against, answering on port 8080. The
-# layout follows the upstream compose file of the 2.39.1 release: an API gateway in front of a
+# layout follows the upstream compose file of the 2.40.0 release: an API gateway in front of a
 # search service and a subscription service, which share a PostgreSQL server and talk over Kafka.
 # The other ports upstream publishes are left unpublished, so this stack runs beside the others.
 #
@@ -62,7 +62,7 @@ x-tenants: &tenants
 services:
   kafka:
     # Every image is pinned by digest alone, as in the Scorpio stack beside this one. This digest is
-    # the upstream `8.3.2` tag, the version Stellio 2.39.1's compose file names.
+    # the upstream `8.3.2` tag, the version Stellio 2.40.0's compose file names.
     image: docker.io/confluentinc/cp-kafka@sha256:5e8f3ab5b4977c9a8fd6137d26af2caad878aca316f24c55f08206217e3cec48
     # A single KRaft node, as upstream runs it. The services reach it as `kafka:9092`, so that is the
     # address it advertises; upstream advertises a container name, which would tie the stack to one
@@ -102,8 +102,12 @@ services:
       start_period: 10s
 
   search-service:
-    # This digest, and the two below, are the upstream `2.39.1` tags.
-    image: docker.io/stellio/stellio-search-service@sha256:4cf1b8ee5aa746e8f8581d29e40e172cadebd87dae36c0384c6772767c31c0c3
+    # This digest, and the two below, are the upstream `2.40.0` tags.
+    image: docker.io/stellio/stellio-search-service@sha256:3d76e5fa11ad3d99306541800d544f39a95dc465310df1982d85adac8c65b7c5
+    # A write naming a context the suite serves on the host makes this service fetch it from
+    # `host.docker.internal`, mapped here for Docker on Linux as for the subscription service below.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       <<: *tenants
       SPRING_PROFILES_ACTIVE: docker
@@ -121,7 +125,7 @@ services:
         condition: service_started
 
   subscription-service:
-    image: docker.io/stellio/stellio-subscription-service@sha256:5cb6a0b7ac8f6247fb4b1c19d699ca43714eb9c507585e60e1a41ebe0186648a
+    image: docker.io/stellio/stellio-subscription-service@sha256:4b38ce6bd02d98deb7b4ca570cfb9f335ab9f18772e9c42750caef4895fd526c
     # The subscription tests receive the broker's notifications on the host, at
     # `host.docker.internal`. Docker Desktop resolves that name in every container; Docker on Linux,
     # where CI runs, resolves it only when it is mapped to the host here.
@@ -144,7 +148,7 @@ services:
         condition: service_started
 
   api-gateway:
-    image: docker.io/stellio/stellio-api-gateway@sha256:b5bbf1246e937340d55234d0890ca5863990755d3cb900419b86d33dbcecd133
+    image: docker.io/stellio/stellio-api-gateway@sha256:5d57d10fb77536613de33fa806ce256a7d3553f2168f94b9eab83db48bee5323
     environment:
       SPRING_PROFILES_ACTIVE: docker
     ports:

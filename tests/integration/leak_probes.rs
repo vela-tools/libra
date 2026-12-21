@@ -589,7 +589,7 @@ attributes = ["location"]
 
     if divergence::has_no_context_api(&stack) {
         // Libra forwards the read, and the caller gets the broker's error.
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         return;
     }
     assert!(

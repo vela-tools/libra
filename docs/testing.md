@@ -11,7 +11,7 @@ It runs against four brokers. Each has a stack in `tests/brokers`, pinned by ima
 | Broker | Stack | Address |
 |---|---|---|
 | Scorpio 6.0.1 | `tests/brokers/scorpio.yaml` | `http://localhost:9090` |
-| Stellio 2.39.1 | `tests/brokers/stellio.yaml` | `http://localhost:8080` |
+| Stellio 2.40.0 | `tests/brokers/stellio.yaml` | `http://localhost:8080` |
 | Orion-LD 1.14.0 | `tests/brokers/orion-ld.yaml` | `http://localhost:1026` |
 | Andromeda 1.1.1 | `tests/brokers/andromeda.yaml` | `http://localhost:1056` |
 

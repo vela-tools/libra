@@ -19,12 +19,12 @@ pub fn keeps_no_scopes(stack: &Endpoints) -> bool {
 }
 
 /// Whether the broker has no API for the `@context`s it hosts (NGSI-LD v1.9.1 clauses 6.29 and
-/// 6.30), recording so when it has none. Stellio 2.39.1 answers every request on `/jsonldContexts`
-/// with 500.
+/// 6.30), recording so when it has none. Stellio 2.40.0 answers `/jsonldContexts` with 404, as a path
+/// it does not serve.
 pub fn has_no_context_api(stack: &Endpoints) -> bool {
     let lacking = stack.kind == BrokerKind::Stellio;
     if lacking {
-        stack.unsupported("no `@context` API: `/jsonldContexts` answers 500");
+        stack.unsupported("no `@context` API: `/jsonldContexts` answers 404");
     }
     lacking
 }

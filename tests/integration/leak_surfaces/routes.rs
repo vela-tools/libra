@@ -390,7 +390,7 @@ fn a_hosted_context_read_is_authz_gated() {
         .expect("the broker should answer");
     let no_context_api = divergence::has_no_context_api(&stack);
     if no_context_api {
-        assert_eq!(added.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(added.status(), StatusCode::NOT_FOUND);
     } else {
         assert_eq!(added.status(), StatusCode::CREATED, "the broker should host the context");
     }
