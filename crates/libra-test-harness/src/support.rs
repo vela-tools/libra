@@ -9,7 +9,9 @@
 //! before. A test that passed and said nothing is supported.
 //!
 //! [`render`] reads the reports of several runs, one per broker, and writes the matrix: a table of
-//! groups to read at a glance, and under it each group's tests.
+//! groups to read at a glance, and under it each group's tests. Every test has a status against
+//! every broker: a test that one broker's run records and another's does not is failing against the
+//! other ([`complete`]), since nothing says it passed there.
 //!
 //! [`Endpoints::unsupported`]: crate::stack::Endpoints::unsupported
 
@@ -290,20 +292,66 @@ pub fn read_reports<'a>(reports: impl IntoIterator<Item = (&'a str, &'a str)>) -
     Ok(records)
 }
 
+/// What a record added by [`complete`] says: the test never reached the broker.
+pub const NO_RECORD: &str = "the run has no record of this test";
+
+/// The records of one or more runs, with a failing record for every test that a broker's run lacks
+/// and another broker's run has.
+///
+/// A test records its status when it lets go of its stack, so a test that never bound to the broker
+/// records nothing: one skipped or filtered out, one that panicked before it reached its stack, and
+/// every test after the point where the run died. Nothing says such a test passed, so it is failing,
+/// with [`NO_RECORD`] as its note. The added record takes the test's group from the other runs and
+/// the broker's version from the broker's own records. A broker whose run left no record at all is
+/// not one of the brokers, and gains none.
+#[must_use]
+pub fn complete(records: &[Record]) -> Vec<Record> {
+    let recorded: BTreeSet<(&str, &str)> = records.iter().map(|record| (record.broker.name(), record.test.as_str())).collect();
+    let mut groups: BTreeMap<&str, &str> = BTreeMap::new();
+    for record in records {
+        groups.entry(&record.test).or_insert(&record.group);
+    }
+
+    let mut complete = records.to_vec();
+    for broker in BrokerKind::ALL {
+        let Some(version) = records.iter().find(|record| record.broker == broker).map(|record| &record.version) else {
+            continue;
+        };
+        for (test, group) in &groups {
+            if !recorded.contains(&(broker.name(), test)) {
+                complete.push(Record {
+                    broker,
+                    version: version.clone(),
+                    group: (*group).to_owned(),
+                    test: (*test).to_owned(),
+                    status: Status::Failing,
+                    notes: vec![Note {
+                        status: Status::Failing,
+                        reason: NO_RECORD.to_owned(),
+                    }],
+                });
+            }
+        }
+    }
+
+    complete
+}
+
 /// The matrix for the records of one or more runs, as Markdown.
 ///
 /// A column for each broker the records name, in the order of [`BrokerKind::ALL`]. The first table
 /// has a row for each group, counting its tests by status, worst first. Under it, each group lists
-/// its tests, with each broker's status and what the test said about it. A test a broker's run has
-/// no record of is shown as not run.
+/// its tests, with each broker's status and what the test said about it. The records are made
+/// [`complete`] first, so every test has a status against every broker.
 #[must_use]
 pub fn render(records: &[Record]) -> String {
+    let records = complete(records);
     let brokers: Vec<BrokerKind> = BrokerKind::ALL
         .into_iter()
         .filter(|broker| records.iter().any(|record| record.broker == *broker))
         .collect();
     let mut groups: BTreeMap<&str, BTreeMap<&str, BTreeMap<usize, &Record>>> = BTreeMap::new();
-    for record in records {
+    for record in &records {
         let column = brokers.iter().position(|broker| *broker == record.broker).unwrap_or_default();
         groups.entry(&record.group).or_default().entry(&record.test).or_default().insert(column, record);
     }
@@ -358,7 +406,7 @@ pub fn render(records: &[Record]) -> String {
     out.push_str("\n\n");
 
     let legend: Vec<String> = Status::ALL.iter().map(|status| format!("{} {}", status.symbol(), status.label())).collect();
-    let _ = writeln!(out, "{} · {NOT_RUN} not run\n", legend.join(" · "));
+    let _ = writeln!(out, "{}\n", legend.join(" · "));
 
     for (group, tests) in &groups {
         let count = if tests.len() == 1 {
@@ -371,7 +419,7 @@ pub fn render(records: &[Record]) -> String {
         for (test, row) in tests {
             let _ = write!(out, "| `{test}` |");
             for column in 0..brokers.len() {
-                let _ = write!(out, " {} |", row.get(&column).map_or_else(|| NOT_RUN.to_owned(), |record| cell(record)));
+                let _ = write!(out, " {} |", row.get(&column).map_or_else(String::new, |record| cell(record)));
             }
             out.push('\n');
         }
@@ -380,9 +428,6 @@ pub fn render(records: &[Record]) -> String {
 
     out
 }
-
-/// What the matrix shows where a broker's run has no record.
-const NOT_RUN: &str = "—";
 
 /// The statuses of some tests, counted, worst first: `❌ 1 · ✅ 6`.
 fn tally(statuses: impl Iterator<Item = Status>) -> String {
@@ -400,7 +445,7 @@ fn tally(statuses: impl Iterator<Item = Status>) -> String {
         .filter(|(_, count)| *count > 0)
         .map(|(status, count)| format!("{} {count}", status.symbol()))
         .collect();
-    if shown.is_empty() { NOT_RUN.to_owned() } else { shown.join(" · ") }
+    shown.join(" · ")
 }
 
 /// One test's status against one broker, and what the test said. A note whose status is not the
@@ -434,6 +479,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::slice;
 
     fn record(broker: BrokerKind, group: &str, test: &str, status: Status, notes: &[(Status, &str)]) -> Record {
         Record {
@@ -548,15 +594,64 @@ mod tests {
                 &[(Status::Deviates, "200, not 201")],
             ),
             record(BrokerKind::Scorpio, "Tenants", "tenants::isolated", Status::Supported, &[]),
+            record(BrokerKind::Andromeda, "Entity maps", "routes::refused", Status::Supported, &[]),
+            record(BrokerKind::Andromeda, "Tenants", "tenants::isolated", Status::Supported, &[]),
         ]);
 
         assert!(matrix.contains("| Group | Scorpio | Andromeda |"), "{matrix}");
-        assert!(matrix.contains("| Entity maps | ❌ 1 · ➖ 1 | ✅ 1 |"), "{matrix}");
-        assert!(matrix.contains("| Tenants | ✅ 1 | — |"), "{matrix}");
-        assert!(matrix.contains("| **All** | ❌ 1 · ➖ 1 · ✅ 1 | ✅ 1 |"), "{matrix}");
+        assert!(matrix.contains("| Entity maps | ❌ 1 · ➖ 1 | ✅ 2 |"), "{matrix}");
+        assert!(matrix.contains("| Tenants | ✅ 1 | ✅ 1 |"), "{matrix}");
+        assert!(matrix.contains("| **All** | ❌ 1 · ➖ 1 · ✅ 1 | ✅ 3 |"), "{matrix}");
         assert!(matrix.contains("<summary>Entity maps: 2 tests</summary>"), "{matrix}");
         assert!(matrix.contains("| `routes::forwards` | ➖ served at /entityMap | ✅ |"), "{matrix}");
-        assert!(matrix.contains("| `routes::refused` | ❌ deviates: 200, not 201 | — |"), "{matrix}");
+        assert!(matrix.contains("| `routes::refused` | ❌ deviates: 200, not 201 | ✅ |"), "{matrix}");
+        assert!(!matrix.contains('—'), "{matrix}");
+    }
+
+    #[test]
+    fn a_test_a_run_has_no_record_of_is_failing_against_that_broker() {
+        let mut scorpio = record(BrokerKind::Scorpio, "Tenants", "tenants::isolated", Status::Supported, &[]);
+        scorpio.version = "6.0.1".to_owned();
+        let mut stellio = record(BrokerKind::Stellio, "Entity maps", "routes::forwards", Status::Supported, &[]);
+        stellio.version = "2.40.0".to_owned();
+
+        let records = complete(&[scorpio.clone(), stellio.clone()]);
+
+        let mut stellio_tenants = record(
+            BrokerKind::Stellio,
+            "Tenants",
+            "tenants::isolated",
+            Status::Failing,
+            &[(Status::Failing, NO_RECORD)],
+        );
+        stellio_tenants.version = "2.40.0".to_owned();
+        let mut scorpio_maps = record(
+            BrokerKind::Scorpio,
+            "Entity maps",
+            "routes::forwards",
+            Status::Failing,
+            &[(Status::Failing, NO_RECORD)],
+        );
+        scorpio_maps.version = "6.0.1".to_owned();
+        assert_eq!(records, vec![scorpio, stellio, scorpio_maps, stellio_tenants]);
+    }
+
+    #[test]
+    fn a_broker_whose_run_left_no_record_gains_none() {
+        let scorpio = record(BrokerKind::Scorpio, "Tenants", "tenants::isolated", Status::Supported, &[]);
+
+        assert_eq!(complete(slice::from_ref(&scorpio)), vec![scorpio]);
+    }
+
+    #[test]
+    fn the_matrix_shows_a_test_a_run_has_no_record_of_as_failing() {
+        let matrix = render(&[
+            record(BrokerKind::Scorpio, "Tenants", "tenants::isolated", Status::Supported, &[]),
+            record(BrokerKind::Andromeda, "Tenants", "tenants::other", Status::Supported, &[]),
+        ]);
+
+        assert!(matrix.contains("| Tenants | ❌ 1 · ✅ 1 | ❌ 1 · ✅ 1 |"), "{matrix}");
+        assert!(matrix.contains(&format!("| `tenants::isolated` | ✅ | ❌ {NO_RECORD} |")), "{matrix}");
     }
 
     #[test]
