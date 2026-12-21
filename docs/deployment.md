@@ -33,7 +33,15 @@ gh attestation verify oci://ghcr.io/vela-tools/libra@sha256:... --repo vela-tool
   --predicate-type https://cyclonedx.org/bom
 ```
 
-The GitHub release attaches the same documents for tools that fetch nothing from a registry: `libra.openvex.json`, and `libra-linux-amd64.spdx.json`, `libra-linux-amd64.cdx.json` and their `arm64` counterparts. The SBOMs list the crates the binary was built from, because the binary carries that list itself, and scanners such as Trivy and Grype read it from the binary as well.
+The GitHub release attaches the same documents for tools that fetch nothing from a registry: `libra.openvex.json`, and `libra-linux-amd64.spdx.json`, `libra-linux-amd64.cdx.json` and their `arm64` counterparts. The SBOMs list the crates the binary was built from, because the binary carries that list itself, and scanners such as Trivy and Grype read it from the binary as well. The release also attaches `libra-broker-support-vX.Y.Z.pdf`, what the integration suite found the release to do through each NGSI-LD broker it is tested against.
+
+Every file the release attaches carries a build provenance attestation of the release workflow, at the tag it ran on. Verify a download with:
+
+```sh
+gh attestation verify libra.openvex.json --repo vela-tools/libra \
+  --signer-workflow vela-tools/libra/.github/workflows/release.yaml \
+  --source-ref refs/tags/vX.Y.Z
+```
 
 | Path | Purpose |
 | --- | --- |
