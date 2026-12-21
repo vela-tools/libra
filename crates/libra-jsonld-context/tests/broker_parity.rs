@@ -80,6 +80,14 @@ fn a_caller_supplied_context_changes_what_a_term_means() {
     });
 
     let (status, response) = post_entity(&client, &stack, &body, "application/ld+json", None);
+    if stack.kind == BrokerKind::Stellio {
+        // Stellio reads a body `@context` only as a URL or a list of URLs. An inline object reads
+        // as no context at all, so the write is refused as missing one. A context served at a URL
+        // could still make the alias there, but this harness has nothing to serve it from.
+        stack.unsupported("refuses an inline `@context` object, taking only context URLs (400)");
+        assert_eq!(status, 400, "the broker should refuse an inline @context object: {response}");
+        return;
+    }
     assert_eq!(status, 201, "creating the aliased entity failed: {response}");
 
     let stored = get_json(&client, &stack, &format!("/ngsi-ld/v1/entities/{id}"));
