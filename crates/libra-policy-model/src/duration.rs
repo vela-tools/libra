@@ -9,9 +9,14 @@
 
 use crate::error::ValueError;
 use derive_more::Display;
-use jiff::{SpanRelativeTo, fmt::temporal::SpanParser};
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU64, time::Duration};
+use tempora::{
+    Unit,
+    iso,
+    utc_without_leap_seconds::{self, LengthError},
+};
+use thiserror::Error;
 
 /// A duration written in ISO 8601 and usable as a fixed number of seconds.
 ///
@@ -85,55 +90,58 @@ impl From<IsoDuration> for String {
     }
 }
 
-/// Reads ISO 8601 durations in the designator format, and nothing else.
-///
-/// `Span`'s own `FromStr` also reads Jiff's "friendly" format (`24 hours`), which a policy must not
-/// be able to use: it is not ISO 8601, and the same text would not mean the same thing anywhere
-/// else a policy is read.
-static PARSER: SpanParser = SpanParser::new();
+/// Why a written duration cannot be a policy duration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum DurationError {
+    /// Not an ISO 8601 duration in the format with designators, or a number in it too large to
+    /// hold. The syntax error names the byte where reading stopped and what could have followed.
+    #[error(transparent)]
+    Unreadable(#[from] iso::ParseError),
+    /// A component has a fraction.
+    #[error("fractional components are not supported")]
+    Fractional,
+    /// Years or months, which have no fixed length.
+    #[error("years and months are not a fixed length; use days, hours, minutes or seconds")]
+    Calendar,
+    /// Zero.
+    ///
+    /// A zero minimum period and no minimum period are two ways of writing the same thing, and
+    /// only one of them looks like a restriction. Refusing the one that looks like a restriction
+    /// leaves no way to write a policy that reads as enforcement and enforces nothing.
+    #[error("it is zero; omit the setting instead")]
+    Zero,
+    /// Longer than a [`Duration`] holds.
+    #[error("it is too long to represent")]
+    TooLong,
+}
 
 /// Parses an ISO 8601 duration into seconds, or says why it cannot.
-fn seconds_of(source: &str) -> Result<NonZeroU64, &'static str> {
-    // The parser is lenient where a policy should not be: it reads lowercase designators, which
-    // ISO 8601 does not define, and it carries a fraction down into smaller units. Both are
-    // refused before it sees the text.
-    if source.bytes().any(|byte| byte.is_ascii_lowercase()) {
-        return Err("designators are written in capitals, as in PT1H");
-    }
-    if source.contains(['.', ',']) {
-        return Err("fractional components are not supported");
-    }
+///
+/// The reading is ISO 8601-1's format with designators and nothing else: capital designators, no
+/// sign, weeks alone, no alternative format and no trailing text.
+fn seconds_of(source: &str) -> Result<NonZeroU64, DurationError> {
+    let duration: iso::Duration = source.parse()?;
 
-    let span = PARSER.parse_span(source).map_err(|_| "it is not an ISO 8601 duration, as in PT1H or P2D")?;
-
-    if span.is_negative() {
-        return Err("it is negative");
+    // A fraction is read exactly, but a policy duration is a whole number of seconds, and
+    // refusing every fraction keeps that rule one a policy author can see at a glance.
+    if Unit::ALL.into_iter().any(|unit| !duration.get(unit).is_integer()) {
+        return Err(DurationError::Fractional);
     }
 
-    // The two refusals that matter. Both parse in ISO 8601 and neither is a fixed number of
-    // seconds, so a minimum written in one is a different minimum in February.
-    if span.get_years() != 0 || span.get_months() != 0 {
-        return Err("years and months are not a fixed length; use days, hours, minutes or seconds");
-    }
+    // Weeks and days are 7 and 1 times 86,400 seconds here, which is what a window measured from
+    // the moment of a request means by them: no calendar is involved. Years and months parse in
+    // ISO 8601 and are not a fixed number of seconds, so a minimum written in one is a different
+    // minimum in February.
+    let length = match utc_without_leap_seconds::length(duration) {
+        Ok(length) => length,
+        Err(LengthError::CalendarMonths) => return Err(DurationError::Calendar),
+        // Past `Duration::MAX`. The other refusals cannot reach here: fractions are refused above,
+        // and an ISO 8601 duration has no sign.
+        Err(_) => return Err(DurationError::TooLong),
+    };
 
-    if span.is_zero() {
-        // A zero minimum period and no minimum period are two ways of writing the same thing, and
-        // only one of them looks like a restriction. Refusing the one that looks like a
-        // restriction leaves no way to write a policy that reads as enforcement and enforces nothing.
-        return Err("it is zero; omit the setting instead");
-    }
-
-    // Weeks and days are 7 and 1 times 24 hours here, which is what a window measured from the
-    // moment of a request means by them: no calendar is involved.
-    let duration = span
-        .to_duration(SpanRelativeTo::days_are_24_hours())
-        .map_err(|_| "it is too long to represent")?;
-
-    let seconds = u64::try_from(duration.as_secs()).map_err(|_| "it is negative")?;
-
-    // Fractions are refused above, so a span that is not zero is a whole number of seconds and at
-    // least one; the conversion states that rather than relying on it.
-    NonZeroU64::new(seconds).ok_or("it is shorter than one second")
+    // Fractions are refused above, so the length is a whole number of seconds.
+    NonZeroU64::new(length.as_secs()).ok_or(DurationError::Zero)
 }
 
 #[cfg(test)]
@@ -206,7 +214,11 @@ mod tests {
             "1 hour",
             "PT1X",
             "pt1h",
+            "P1d",
             "-PT1H",
+            "+PT1H",
+            "P1W2D",
+            "P0001-02-03T04:05:06",
             "PT1H junk",
         ] {
             assert!(IsoDuration::parse(malformed).is_err(), "{malformed:?} must be refused");
@@ -237,6 +249,36 @@ mod tests {
 
             assert!(refused.contains("not a fixed length"), "{calendar}: {refused}");
         }
+    }
+
+    #[test]
+    fn a_malformed_duration_says_where_reading_stopped() {
+        assert_eq!(
+            IsoDuration::parse("PT1H junk").unwrap_err().to_string(),
+            "'PT1H junk' is not a usable duration: not an ISO 8601 duration: expected a digit or the end of the duration at position 4"
+        );
+    }
+
+    #[test]
+    fn a_fraction_is_refused_even_when_it_makes_whole_seconds() {
+        for fractional in ["PT1.5H", "PT0,5M", "P1.5D", "PT0.5S"] {
+            assert_eq!(
+                IsoDuration::parse(fractional),
+                Err(ValueError::Duration {
+                    value: fractional.to_owned(),
+                    reason: DurationError::Fractional
+                }),
+                "{fractional}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_duration_longer_than_a_duration_holds_is_refused() {
+        assert_eq!(
+            IsoDuration::parse("PT99999999999999999999S").map_err(|error| error.to_string()),
+            Err("'PT99999999999999999999S' is not a usable duration: it is too long to represent".to_owned())
+        );
     }
 
     #[test]

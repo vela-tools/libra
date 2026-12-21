@@ -1,17 +1,10 @@
 //! What an aggregated temporal query asks for (NGSI-LD clause 4.5.19).
 
 use crate::{error::QueryError, parameter_name::ParameterName, parameters::QueryParameters};
-use jiff::{Span, fmt::temporal::SpanParser};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use strum::{Display, EnumString};
-
-/// Reads ISO 8601 durations in the designator format only.
-///
-/// `Span`'s own `FromStr` also accepts Jiff's "friendly" format (`1 hour`), which is not an
-/// ISO 8601 duration; this parser does not, and it refuses the combined date and time alternative
-/// (`P0001-02-03T04:05:06`) that NGSI-LD clause 4.5.19.1 excludes, as well as trailing text.
-static PERIOD_PARSER: SpanParser = SpanParser::new();
+use tempora::iso;
 
 /// An aggregation method (NGSI-LD clause 4.5.19.1), spelled as the specification spells it.
 ///
@@ -48,34 +41,34 @@ pub enum AggregationMethod {
 /// The same value can arrive in a query string or in the `AggregationParams` of a `Query` body
 /// (clause 5.2.44), and both are read by this one parser, so the two places cannot disagree about
 /// what a period is.
-#[derive(Debug, Clone, Copy)]
-pub struct AggregationPeriod(Span);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AggregationPeriod(iso::Duration);
 
 impl AggregationPeriod {
-    /// The period as a span, in the units it was written in.
+    /// The period, in the units it was written in.
     #[must_use]
-    pub const fn span(self) -> Span {
+    pub const fn duration(self) -> iso::Duration {
         self.0
     }
 }
 
-// Not derivable: the value is read by `PERIOD_PARSER`, not by `Span`'s own `FromStr`, which also
-// accepts the friendly format.
+// Not derivable: a value `iso::Duration` refuses is an unknown value of this parameter, not a
+// duration error of its own.
 impl FromStr for AggregationPeriod {
     type Err = QueryError;
 
     /// Reads one `aggrPeriodDuration` value.
     ///
-    /// A negative span is refused: a period is a length of time, and clause 4.5.19.1 gives it no
-    /// sign.
+    /// The reading is ISO 8601-1's format with designators and nothing else. It refuses a sign,
+    /// since a period is a length of time and clause 4.5.19.1 gives it none; the combined date and
+    /// time alternative (`P0001-02-03T04:05:06`) that clause excludes; lowercase designators, weeks
+    /// beside other units and trailing text, none of which ISO 8601 writes. A broker that reads one
+    /// of those its own way would otherwise aggregate over a period Libra did not check.
     fn from_str(value: &str) -> Result<Self, QueryError> {
-        match PERIOD_PARSER.parse_span(value) {
-            Ok(span) if !span.is_negative() => Ok(Self(span)),
-            Ok(_) | Err(_) => Err(QueryError::UnknownValue {
-                name: ParameterName::AGGR_PERIOD_DURATION,
-                value: value.to_owned(),
-            }),
-        }
+        value.parse().map(Self).map_err(|_| QueryError::UnknownValue {
+            name: ParameterName::AGGR_PERIOD_DURATION,
+            value: value.to_owned(),
+        })
     }
 }
 
@@ -123,7 +116,6 @@ mod tests {
         parameter_name::ParameterName,
         parameters::QueryParameters,
     };
-    use jiff::{SpanFieldwise, ToSpan};
     use pretty_assertions::assert_eq;
     use std::str::FromStr;
 
@@ -176,20 +168,35 @@ mod tests {
         );
     }
 
+    /// A period read from `source`, written back in its canonical form.
+    fn canonical(source: &str) -> Result<String, QueryError> {
+        AggregationPeriod::from_str(source).map(|period| period.duration().to_string())
+    }
+
     #[test]
     fn a_designated_duration_is_read() {
         let period = |source: &str| {
             query(source)
                 .aggregation_period()
-                .map(|period| period.map(|period| SpanFieldwise(period.span())))
+                .map(|period| period.map(|period| period.duration().to_string()))
         };
 
-        assert_eq!(period("aggrPeriodDuration=P2W"), Ok(Some(2.weeks().fieldwise())));
-        assert_eq!(period("aggrPeriodDuration=PT4M"), Ok(Some(4.minutes().fieldwise())));
-        assert_eq!(
-            period("aggrPeriodDuration=P1Y2M3DT4H5M6S"),
-            Ok(Some(1.year().months(2).days(3).hours(4).minutes(5).seconds(6).fieldwise()))
-        );
+        assert_eq!(period("aggrPeriodDuration=P2W"), Ok(Some("P2W".to_owned())));
+        assert_eq!(period("aggrPeriodDuration=PT4M"), Ok(Some("PT4M".to_owned())));
+        assert_eq!(period("aggrPeriodDuration=P1Y2M3DT4H5M6S"), Ok(Some("P1Y2M3DT4H5M6S".to_owned())));
+    }
+
+    #[test]
+    fn a_fraction_on_the_last_component_is_read_exactly() {
+        assert_eq!(canonical("P1.5D"), Ok("P1.5D".to_owned()));
+        assert_eq!(canonical("PT0,25H"), Ok("PT0.25H".to_owned()));
+    }
+
+    #[test]
+    fn what_iso_8601_does_not_write_is_refused() {
+        for value in ["pt1h", "P1d", "+PT1H", "P1W2D", "P1.5DT2H"] {
+            assert!(canonical(value).is_err(), "{value}");
+        }
     }
 
     #[test]
@@ -228,14 +235,12 @@ mod tests {
 
     #[test]
     fn a_period_written_in_a_body_is_read_by_the_query_string_parser() {
-        let fieldwise = |source: &str| AggregationPeriod::from_str(source).map(|period| SpanFieldwise(period.span()));
-
-        assert_eq!(fieldwise("PT1H"), Ok(1.hour().fieldwise()));
-        assert_eq!(fieldwise("P2W"), Ok(2.weeks().fieldwise()));
+        assert_eq!(canonical("PT1H"), Ok("PT1H".to_owned()));
+        assert_eq!(canonical("P2W"), Ok("P2W".to_owned()));
 
         for refused in ["1 hour", "-PT1H", "P0001-02-03T04:05:06", "PT1Hx"] {
             assert_eq!(
-                fieldwise(refused),
+                canonical(refused),
                 Err(QueryError::UnknownValue {
                     name: ParameterName::AGGR_PERIOD_DURATION,
                     value: refused.to_owned()

@@ -20,7 +20,7 @@ tracing = "0.1.45"
 pretty_assertions = "1.4.1"
 secrecy = "0.10.3"
 tempfile = "3.27.0"
-tokio = { version = "1.54.2", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

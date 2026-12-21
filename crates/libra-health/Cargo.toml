@@ -12,14 +12,14 @@ publish.workspace = true
 libra-identity-jwks.workspace = true
 axum = "0.8.9"
 reqwest = { version = "0.13.5", features = ["json"] }
-tokio = { version = "1.54.2", features = ["sync", "time"] }
+tokio = { version = "1.55.0", features = ["sync", "time"] }
 tracing = "0.1.45"
 url = "2.5.9"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 serde_json = "1.0.157"
-tokio = { version = "1.54.2", features = ["macros", "rt", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 wiremock = "0.6.5"
 
