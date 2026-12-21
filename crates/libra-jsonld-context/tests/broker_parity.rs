@@ -170,9 +170,7 @@ fn the_broker_refuses_the_channel_combinations_libra_refuses() {
             (400..600).contains(&status),
             "the broker must still refuse the write, however it reasons about it: {status} {response}"
         );
-        stack.deviates(
-            "accepts a Link header on application/ld+json and tries to download the context instead of refusing the combination outright",
-        );
+        stack.deviates("accepts a Link header on application/ld+json and tries to download the context instead of refusing the combination outright");
     } else {
         assert_eq!(status, 400, "the broker should refuse a Link header on application/ld+json: {response}");
     }
