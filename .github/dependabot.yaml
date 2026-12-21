@@ -17,8 +17,10 @@ updates:
           - "minor"
           - "patch"
   - package-ecosystem: "cargo"
+    # The fuzz targets are a workspace of their own, with a lockfile of their own.
     directories:
       - "."
+      - "/fuzz"
     schedule:
       interval: "daily"
     rebase-strategy: "auto"

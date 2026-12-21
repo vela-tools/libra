@@ -42,7 +42,7 @@ jobs:
             url: http://localhost:9090
             blocking: true
           - broker: stellio
-            version: 2.39.1
+            version: 2.40.0
             url: http://localhost:8080
             blocking: false
           - broker: orion-ld
