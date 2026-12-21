@@ -3,7 +3,7 @@
 
 use crate::{divergence, group};
 use libra_test_harness::{
-    broker::{SEED_CONTEXT, create, unique_id},
+    broker::{SEED_CONTEXT, create, hold_tenant, unique_id},
     identity::token,
     origin::Origin,
     proxy::Proxy,
@@ -558,6 +558,7 @@ attributes = ["location"]
 #[test]
 fn the_hosted_context_index_is_readable_by_a_restricted_caller() {
     let stack = require_stack!(group::HOSTED_CONTEXTS);
+    hold_tenant(&stack, TENANT);
 
     let policies = r#"
 [[policy]]

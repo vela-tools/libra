@@ -9,7 +9,7 @@ use crate::{
     tenant_creation,
 };
 use reqwest::{StatusCode, blocking::Client};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -72,6 +72,21 @@ pub fn create(stack: &Endpoints, tenant: Option<&str>, entity: &Value) {
     let (status, body) = seed(stack, tenant, "/ngsi-ld/v1/entities", entity);
 
     assert!(status.is_success(), "the broker refused the seed entity: {status} {body}");
+}
+
+/// Makes the broker hold `tenant`, for a test that reads the tenant and writes nothing into it.
+///
+/// A broker creates a tenant on the first write into it. Scorpio, Andromeda and Orion-LD answer a
+/// read of a tenant nothing was written into with 404, so a test that only reads would pass only
+/// when a test that writes into the tenant had run before it. Stellio serves the tenants its stack
+/// declares, written into or not. The write is a Vehicle with no attributes, of the type the tests
+/// that share a tenant write.
+pub fn hold_tenant(stack: &Endpoints, tenant: &str) {
+    create(
+        stack,
+        Some(tenant),
+        &json!({ "@context": SEED_CONTEXT, "id": unique_id("Vehicle"), "type": "Vehicle" }),
+    );
 }
 
 /// Creates an entity's temporal evolution in the broker, in the named tenant or in none, and answers

@@ -6,6 +6,7 @@
 
 use crate::group;
 use libra_test_harness::{
+    broker::hold_tenant,
     identity::{claims, sign, token},
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -137,6 +138,7 @@ fn a_token_that_names_no_subject_is_refused() {
 #[test]
 fn a_token_the_issuer_signed_is_accepted() {
     let stack = require_stack!(group::AUTHENTICATION);
+    hold_tenant(&stack, "fleet");
     let proxy = Proxy::start(&ProxySettings::new(&stack, ANY_AUTHENTICATED_READ));
 
     let response = proxy

@@ -5,7 +5,7 @@
 //! has been made is an escalation, which is why the last test here is written in raw bytes.
 
 use crate::group;
-use libra_test_harness::{identity::token, proxy::Proxy, proxy_settings::ProxySettings};
+use libra_test_harness::{broker::hold_tenant, identity::token, proxy::Proxy, proxy_settings::ProxySettings};
 use reqwest::StatusCode;
 
 /// A plain entity query.
@@ -29,6 +29,7 @@ effect = "allow"
 #[test]
 fn a_policy_for_one_tenant_does_not_allow_another() {
     let stack = require_stack!(group::TENANTS);
+    hold_tenant(&stack, "fleet");
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
     let bearer = token("writer");
 
@@ -142,6 +143,7 @@ fn a_request_with_no_tenant_is_refused_when_the_header_is_required() {
 #[test]
 fn a_connection_header_cannot_remove_the_tenant_from_the_request() {
     let stack = require_stack!(group::TENANTS);
+    hold_tenant(&stack, "fleet");
     let proxy = Proxy::start(&ProxySettings::new(&stack, ONE_TENANT));
     let bearer = token("writer");
 

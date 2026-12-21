@@ -7,6 +7,7 @@
 
 use crate::group;
 use libra_test_harness::{
+    broker::hold_tenant,
     identity::{claims, sign, token},
     proxy::Proxy,
     proxy_settings::ProxySettings,
@@ -31,6 +32,7 @@ fn read_as(proxy: &Proxy, user_token: String) -> StatusCode {
 #[test]
 fn a_policy_naming_the_user_allows_the_read() {
     let stack = require_stack!(group::AUTHORIZATION);
+    hold_tenant(&stack, "fleet");
     let policies = r#"
 [[policy]]
 id = "writer-reads"
@@ -97,6 +99,7 @@ effect = "deny"
 #[test]
 fn the_higher_priority_policy_decides() {
     let stack = require_stack!(group::AUTHORIZATION);
+    hold_tenant(&stack, "fleet");
     let policies = r#"
 [[policy]]
 id = "broad-deny"
@@ -127,6 +130,7 @@ effect = "allow"
 #[test]
 fn a_role_condition_matches_the_token() {
     let stack = require_stack!(group::AUTHORIZATION);
+    hold_tenant(&stack, "fleet");
     let policies = r#"
 [[policy]]
 id = "fleet-operators-read"
@@ -176,6 +180,7 @@ effect = "allow"
 #[test]
 fn a_group_condition_matches_the_token() {
     let stack = require_stack!(group::AUTHORIZATION);
+    hold_tenant(&stack, "fleet");
     let policies = r#"
 [[policy]]
 id = "operations-read"
