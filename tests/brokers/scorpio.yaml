@@ -56,9 +56,25 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # The broker creates a tenant on the first write into it by migrating a database of its own, on
+    # the thread that serves requests. The first few such migrations after startup are slow, and
+    # took up to 5.6 seconds under load. A request that thread also serves waits that long, which
+    # exceeds the 5 seconds Libra gives a pre-flight, so the suite's first tenants could turn an
+    # unrelated test's read into a 502. The check therefore writes into three tenants of its own
+    # before it reports healthy. After that, no migration in a whole run held the thread for 2
+    # seconds. A repeat finds the entities there and is answered 409.
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:9090/ngsi-ld/v1/types || exit 1"]
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sf http://localhost:9090/ngsi-ld/v1/types > /dev/null &&
+          for tenant in warm-1 warm-2 warm-3; do
+          status=$$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json'
+          -H "NGSILD-Tenant: $$tenant" -d '{"id":"urn:ngsi-ld:Warm:1","type":"Warm"}'
+          http://localhost:9090/ngsi-ld/v1/entities);
+          [ "$$status" = 201 ] || [ "$$status" = 409 ] || exit 1;
+          done
       interval: 10s
-      timeout: 10s
+      timeout: 60s
       retries: 20
       start_period: 30s
