@@ -11,6 +11,11 @@
 //! The body is read here too, because the context may be in it, and it is read once: the parsed
 //! [`RequestBody`] goes into the extensions beside the context, and every layer below judges that
 //! parse rather than one of its own.
+//!
+//! Every layer below reads that parse by its member names, and a broker reads it by what the names
+//! mean under the context. So once the context is resolved, a body that writes a member under
+//! another name than its NGSI-LD term is refused here, before any layer reads it (see
+//! [`libra_jsonld_context::member_names`]).
 
 mod body_context;
 
@@ -28,6 +33,7 @@ use jstrict::Value;
 use libra_json_body::request_body::RequestBody;
 use libra_jsonld_context::{
     error::ContextError,
+    member_names::refuse_misread_members,
     resolver::{ContextResolver, RequestContext},
 };
 use libra_jsonld_term_expansion::resolved::ResolvedContext;
@@ -162,6 +168,10 @@ async fn resolve(resolver: &ContextResolver, request: Request, max_body_bytes: u
     let body_context = body_context::find(&request_body, content_type)?;
 
     let jsonld = resolve_context(resolver, content_type, &link_headers, body_context.as_ref()).await?;
+    if let RequestBody::Json(document) = &request_body {
+        refuse_misread_members(document, &jsonld, resolver.core_members()).map_err(|error| Problem::BadRequest(error.to_string()))?;
+    }
+
     parts.extensions.insert(RequestContextExtension(Arc::new(jsonld)));
     parts.extensions.insert(request_body);
 
@@ -520,6 +530,33 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(downstream.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_member_written_under_another_name_than_its_term_is_refused_before_any_layer_reads_it() {
+        // A compact IRI under the core context alone, and a term the body's own context maps onto
+        // the core `entities`.
+        let requests = [
+            post(r#"{"id":"urn:a","type":"Garden","scope":"/Madrid/A","ngsi-ld:scope":"/Secret/X"}"#),
+            Request::builder()
+                .method("POST")
+                .uri("/ngsi-ld/v1/subscriptions")
+                .header(CONTENT_TYPE, "application/ld+json")
+                .body(Body::from(
+                    r#"{"@context":[{"ents":"https://uri.etsi.org/ngsi-ld/entities"},"https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld"],"type":"Subscription","entities":[{"type":"Garden"}],"ents":[{"type":"Vault"}]}"#,
+                ))
+                .unwrap(),
+        ];
+
+        for request in requests {
+            let downstream = Downstream::new();
+            let service = layer(&JsonLd::default()).layer(handle(&downstream));
+
+            let response = service.oneshot(request).await.unwrap();
+
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(downstream.calls.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]

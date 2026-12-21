@@ -111,6 +111,37 @@ One spelling is not a redefinition. A context that writes a core term in the cor
 
 A term no decision reads is not guarded. The members of a `geoQ` (NGSI-LD clause 5.2.13), `geometry`, `coordinates`, `georel` and `geoproperty`, are core terms. Libra takes them from a query body or a subscription by their JSON key and never expands them, so a caller's definition of one changes nothing Libra decides. The Smart Data Models context defines `coordinates` as `geojson:coordinates` without defining the `geojson` prefix. JSON-LD reads that as an IRI of its own. Refusing it would refuse every request that sends that context, for a term no policy is judged against.
 
+## A member has every name its IRI has
+
+A broker reads a body's member names the way it reads an entity type, by expanding them. The core context defines the prefix `ngsi-ld`, so `scope` and `ngsi-ld:scope` are the same member:
+
+```http
+POST /ngsi-ld/v1/entities
+Content-Type: application/ld+json
+
+{
+    "id": "urn:ngsi-ld:Probe:7",
+    "type": "Garden",
+    "scope": "/Madrid/A",
+    "ngsi-ld:scope": "/Secret/X",
+    "@context": "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"
+}
+```
+
+`201 Created`. Read back:
+
+```json
+{
+    "id": "urn:ngsi-ld:Probe:7",
+    "type": "Garden",
+    "scope": ["/Secret/X", "/Madrid/A"]
+}
+```
+
+Expansion maps both names onto one IRI and gathers their values, which is what a JSON-LD processor does. The full IRI and a term the caller's own context maps onto the IRI are two more names for the same member. A value has other spellings too. A subscription written with `"q": {"@value": "secret==1"}` was stored with `"q": "secret==1"`, and so was one with `"q": [["secret==1"]]`.
+
+Libra's checks read `scope`, `scopeQ`, `entities`, `q` and the other members they judge by name. A reader that knows one spelling judges half the member. So Libra refuses a body that writes a member NGSI-LD defines under another name than its term, and one that names a member twice under two names. It also refuses a JSON-LD keyword that moves members, and a value wrapped in `@value`, `@list` or `@set` outside an attribute's value. A member a check reads is refused in a shape the check does not read, too. Andromeda, Stellio and Orion-LD refuse most of these bodies themselves. Andromeda 1.1.1 reads `ngsi-ld:scope` on a context source registration and stores its value as the scope.
+
 ## The context channel is decided by the content type, and the rules are strict
 
 An `application/json` request supplies its context with an RFC 8288 `Link` header:
@@ -175,6 +206,7 @@ Libra processes in 1.1 and refuses the term rather than guessing. Expansion answ
 
 - Every policy-relevant name is an IRI, never a string. Terms are compiled to IRIs when a policy loads, as [Writing policies](../policies/index.md#the-context-declaration-is-not-optional-decoration) describes. Requests are expanded once per request. All comparison is IRI against IRI.
 - A request may send the expanded IRI instead of the term. Both forms reach the same comparison.
+- A body member is read under its own term, never another name for it. A broker gathers the values of every name for one member, so a body that writes a member NGSI-LD defines any other way, or one member twice under two names, is refused.
 - A term whose compact-IRI reading depends on the JSON-LD version is refused, not guessed. The 1.1 `@prefix` rule against a 1.0 broker is the kind of disagreement an authorization decision cannot rest on.
 - Remote contexts are real and routinely used. Fetching is allow-listed, timed out, and cached. An unresolvable context fails the request rather than matching nothing.
 - Context handling differs between brokers in the details. These observations are Scorpio's. The harness is the mechanism for checking another broker, rather than assuming it agrees.

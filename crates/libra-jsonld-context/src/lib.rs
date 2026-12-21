@@ -14,5 +14,6 @@ pub mod core_redefinition;
 pub mod error;
 pub mod link_header;
 pub mod loader;
+pub mod member_names;
 pub mod resolver;
 pub mod scoped;

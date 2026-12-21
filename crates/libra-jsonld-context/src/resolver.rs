@@ -16,6 +16,7 @@ use crate::{
     error::ContextError,
     link_header::{self, ParamName},
     loader::AllowListLoader,
+    member_names::CoreMembers,
     scoped::refuse_scoped,
 };
 use iri_rs::{Iri, IriBuf, IriRefBuf, iri};
@@ -61,6 +62,9 @@ pub struct ContextResolver {
     /// The core context on its own, to tell a caller's term apart from a redefinition of a core one,
     /// and to read an answer the broker compacted under it.
     core_terms: ResolvedContext,
+    /// The core context's terms by the IRI each means, to tell a body member written under its
+    /// term from one written under another name for it.
+    core_members: CoreMembers,
 }
 
 impl ContextResolver {
@@ -100,12 +104,14 @@ impl ContextResolver {
         let core = SyntaxContext::try_from_json(&core_value).map_err(|error| malformed(error.to_string()))?;
         let core_terms = core_context::process().map_err(|error| malformed(error.to_string()))?;
         let core_loader = CoreContextLoader::new()?;
+        let core_members = CoreMembers::of(&core_terms);
 
         Ok(Self {
             loader,
             core_loader,
             core,
             core_terms,
+            core_members,
         })
     }
 
@@ -155,6 +161,13 @@ impl ContextResolver {
     #[must_use]
     pub const fn core(&self) -> &ResolvedContext {
         &self.core_terms
+    }
+
+    /// The members the core context defines, by the IRI each means: what a request body's members
+    /// are held to (see [`crate::member_names`]).
+    #[must_use]
+    pub const fn core_members(&self) -> &CoreMembers {
+        &self.core_members
     }
 
     /// Makes a context available without fetching it.

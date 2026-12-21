@@ -16,6 +16,40 @@ pub(crate) fn member<'o>(object: &'o Object, name: &str) -> Result<Option<&'o Va
     object.get_unique(name).map_err(|_| FilterError::MalformedBody)
 }
 
+/// The one member of `object` called `name`, read as a string, if it has one.
+///
+/// A broker reads the body as JSON-LD, where a value written as a one-element array, or in an array
+/// nested in one, is the value itself. So a member read here as a string is refused in any other
+/// shape rather than read as absent. `null` is absent to JSON-LD too.
+///
+/// # Errors
+///
+/// Returns [`FilterError::MalformedBody`] when `object` names the member more than once, or the
+/// member is neither a string nor `null`.
+pub(crate) fn string_member<'o>(object: &'o Object, name: &str) -> Result<Option<&'o str>, FilterError> {
+    match member(object, name)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(Value::Boolean(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => Err(FilterError::MalformedBody),
+    }
+}
+
+/// The one member of `object` called `name`, read as an object, if it has one.
+///
+/// Refused in any other shape, as [`string_member`] refuses a string in one.
+///
+/// # Errors
+///
+/// Returns [`FilterError::MalformedBody`] when `object` names the member more than once, or the
+/// member is neither an object nor `null`.
+pub(crate) fn object_member<'o>(object: &'o Object, name: &str) -> Result<Option<&'o Object>, FilterError> {
+    match member(object, name)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(value)) => Ok(Some(value)),
+        Some(Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => Err(FilterError::MalformedBody),
+    }
+}
+
 /// The one member of `object` called `name`, for editing in place, if it has one.
 ///
 /// # Errors

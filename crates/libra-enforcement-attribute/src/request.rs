@@ -72,15 +72,30 @@ pub(crate) fn check_attribute(name: &Term, restriction: &CompiledAttributeRestri
 /// Relationship it starts at, and the names inside it are filtered out of the linked entity in the
 /// answer.
 ///
+/// A broker reads the body as JSON-LD, where the names of an array nested in the list are the list's
+/// own and an object is whatever it expands to, so either one is refused rather than read as naming
+/// nothing. A scalar that is not a string names nothing, to a broker too.
+///
 /// # Errors
 ///
-/// Returns [`FilterError::MalformedFilter`] if a string does not fit the projection grammar.
+/// Returns [`FilterError::MalformedFilter`] if a string does not fit the projection grammar, and
+/// [`FilterError::MalformedBody`] if the member, or an element of it, is an array or an object.
 pub(crate) fn terms_in(named: &Value) -> Result<Vec<Term>, FilterError> {
-    let strings: Vec<&str> = match named {
-        Value::Array(values) => values.iter().filter_map(Value::as_str).collect(),
-        Value::String(value) => vec![value.as_str()],
-        Value::Null | Value::Boolean(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
-    };
+    let mut strings: Vec<&str> = Vec::new();
+    match named {
+        Value::String(value) => strings.push(value.as_str()),
+        Value::Array(values) => {
+            for value in values {
+                match value {
+                    Value::String(value) => strings.push(value.as_str()),
+                    Value::Null | Value::Boolean(_) | Value::Number(_) => {}
+                    Value::Array(_) | Value::Object(_) => return Err(FilterError::MalformedBody),
+                }
+            }
+        }
+        Value::Null | Value::Boolean(_) | Value::Number(_) => {}
+        Value::Object(_) => return Err(FilterError::MalformedBody),
+    }
 
     let mut terms = Vec::new();
     for value in strings {

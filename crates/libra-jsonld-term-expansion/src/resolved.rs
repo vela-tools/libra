@@ -20,6 +20,7 @@ use jsonld::{
     Id,
     NoLoader,
     Term as JsonLdTerm,
+    Type,
     context::{BindingRef, inverse::Selection},
     context_processing::{
         Options as ProcessingOptions,
@@ -34,6 +35,28 @@ use std::{
     fmt::{Debug, Formatter, Result as FmtResult},
     sync::Arc,
 };
+
+/// What a name in key position means under a context.
+///
+/// A JSON-LD processor reads a member by what its name means, never by the name: `scope`,
+/// `ngsi-ld:scope`, the full IRI, and a term a caller's context maps onto that IRI are one member
+/// to it, and `type`, `@type` and any alias of the keyword are another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Meaning {
+    /// A property, named by its IRI.
+    Iri(ExpandedIri),
+
+    /// A JSON-LD keyword, written as itself or as a term the context aliases to it.
+    Keyword(Keyword),
+
+    /// Neither: a name no definition and no vocabulary reaches, one the context maps to null, or
+    /// one that expands to no valid IRI. A JSON-LD processor drops such a member, or keeps it
+    /// under a name that is not an IRI; either way it is no member NGSI-LD defines.
+    Nothing,
+
+    /// A term JSON-LD 1.0 and 1.1 read as different IRIs (see [`ResolvedContext::expand`]).
+    Ambiguous,
+}
 
 /// A context could not be processed.
 #[derive(Debug, thiserror::Error)]
@@ -128,15 +151,30 @@ impl ResolvedContext {
     /// about.
     #[must_use]
     pub fn expand(&self, term: &Term) -> Option<ExpandedIri> {
-        if self.reads_differently_under_json_ld_1_0(term) {
-            return None;
-        }
-
-        match self.resolve(term)?.as_ref() {
-            JsonLdTerm::Id(Id::Valid(id)) => Some(ExpandedIri::new(id.to_string())),
+        match self.meaning(term) {
+            Meaning::Iri(iri) => Some(iri),
             // A keyword, an invalid IRI, or null: none of these is a name a policy can be written
             // about, so none of them may be compared.
-            JsonLdTerm::Id(Id::Invalid(_)) | JsonLdTerm::Keyword(_) | JsonLdTerm::Null => None,
+            Meaning::Keyword(_) | Meaning::Nothing | Meaning::Ambiguous => None,
+        }
+    }
+
+    /// What a member named `term` means in this context: the IRI of a property, a keyword, or
+    /// nothing.
+    ///
+    /// This is [`ResolvedContext::expand`] without folding the keywords and the ambiguous terms
+    /// into one `None`, for a reader that has to tell a member that names a keyword from one that
+    /// names nothing.
+    #[must_use]
+    pub fn meaning(&self, term: &Term) -> Meaning {
+        if self.reads_differently_under_json_ld_1_0(term) {
+            return Meaning::Ambiguous;
+        }
+
+        match self.resolve(term).as_deref() {
+            Some(JsonLdTerm::Id(Id::Valid(id))) => Meaning::Iri(ExpandedIri::new(id.to_string())),
+            Some(JsonLdTerm::Keyword(keyword)) => Meaning::Keyword(*keyword),
+            Some(JsonLdTerm::Id(Id::Invalid(_)) | JsonLdTerm::Null) | None => Meaning::Nothing,
         }
     }
 
@@ -149,8 +187,7 @@ impl ResolvedContext {
     /// misses the rest.
     #[must_use]
     pub(crate) fn asserts_type(&self, term: &Term) -> bool {
-        self.resolve(term)
-            .is_some_and(|resolved| matches!(resolved.as_ref(), JsonLdTerm::Keyword(Keyword::Type)))
+        self.meaning(term) == Meaning::Keyword(Keyword::Type)
     }
 
     /// What a term in key position resolves to under this context, keyword or IRI.
@@ -226,6 +263,26 @@ impl ResolvedContext {
     #[must_use]
     pub fn defines(&self, term: &Term) -> bool {
         self.context.contains_term(term.as_str())
+    }
+
+    /// Whether this context defines `term` with a JSON literal value (`"@type": "@json"`).
+    ///
+    /// A JSON-LD processor keeps such a member's value as it is written and expands nothing in it,
+    /// as NGSI-LD's `json` member of a `JsonProperty` relies on.
+    #[must_use]
+    pub fn takes_json_literal(&self, term: &Term) -> bool {
+        self.context
+            .get_normal(term.as_str())
+            .is_some_and(|definition| definition.typ == Some(Type::Json))
+    }
+
+    /// Whether this context defines `term` as a reverse property (`"@reverse"`).
+    ///
+    /// A JSON-LD processor reads such a member's value as nodes that point back at the object
+    /// carrying it, so the member says something about those nodes, not about that object.
+    #[must_use]
+    pub fn reverses(&self, term: &Term) -> bool {
+        self.context.get_normal(term.as_str()).is_some_and(|definition| definition.reverse_property)
     }
 
     /// Compacts an IRI to a name that this context expands back to that IRI.
@@ -531,5 +588,84 @@ mod tests {
         assert!(context.defines(&Term::new("Vehicle")));
         assert!(!context.defines(&Term::new("Building")), "expanding through the vocabulary is not defining");
         assert_eq!(context.defined_terms().collect::<Vec<_>>(), vec![Term::new("Vehicle")]);
+    }
+
+    /// The two core definitions the tests below need, the core keyword aliases, and a caller's
+    /// aliases of both kinds.
+    fn member_context() -> ResolvedContext {
+        ResolvedContext::from_json(
+            r#"{
+                "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "ngsi-ld": "https://uri.etsi.org/ngsi-ld/",
+                "id": "@id",
+                "type": "@type",
+                "scope": "ngsi-ld:scope",
+                "json": { "@id": "ngsi-ld:hasJSON", "@type": "@json" },
+                "where": "https://uri.etsi.org/ngsi-ld/scope",
+                "kind": "@type",
+                "inside": "@nest",
+                "gone": null,
+                "ownedBy": { "@reverse": "https://example.test/owns" },
+                "ex": "https://example.test/Sec"
+            }"#,
+        )
+        .expect("the test context should process")
+    }
+
+    fn meaning(name: &str) -> Meaning {
+        member_context().meaning(&Term::new(name))
+    }
+
+    #[test]
+    fn every_spelling_of_a_property_means_its_iri() {
+        let scope = Meaning::Iri(ExpandedIri::new("https://uri.etsi.org/ngsi-ld/scope"));
+
+        for name in ["scope", "ngsi-ld:scope", "https://uri.etsi.org/ngsi-ld/scope", "where"] {
+            assert_eq!(meaning(name), scope, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_keyword_and_every_alias_of_it_mean_the_keyword() {
+        assert_eq!(meaning("@type"), Meaning::Keyword(Keyword::Type));
+        assert_eq!(meaning("type"), Meaning::Keyword(Keyword::Type));
+        assert_eq!(meaning("kind"), Meaning::Keyword(Keyword::Type));
+        assert_eq!(meaning("@nest"), Meaning::Keyword(Keyword::Nest));
+        assert_eq!(meaning("inside"), Meaning::Keyword(Keyword::Nest));
+    }
+
+    #[test]
+    fn a_name_mapped_to_null_or_shaped_like_a_keyword_means_nothing() {
+        assert_eq!(meaning("gone"), Meaning::Nothing);
+        assert_eq!(meaning("@scope"), Meaning::Nothing);
+    }
+
+    #[test]
+    fn a_name_the_two_json_ld_versions_read_apart_is_ambiguous() {
+        // `ex` ends in no gen-delim: 1.0 reads `ex:ret` as `https://example.test/Secret`, 1.1 as
+        // an IRI of its own.
+        assert_eq!(meaning("ex:ret"), Meaning::Ambiguous);
+        assert_eq!(member_context().expand(&Term::new("ex:ret")), None);
+    }
+
+    #[test]
+    fn only_a_json_literal_definition_takes_a_json_literal() {
+        let context = member_context();
+
+        assert!(context.takes_json_literal(&Term::new("json")));
+        assert!(!context.takes_json_literal(&Term::new("scope")));
+        assert!(
+            !context.takes_json_literal(&Term::new("ngsi-ld:hasJSON")),
+            "the definition belongs to the term, not to its IRI"
+        );
+    }
+
+    #[test]
+    fn only_a_reverse_definition_reverses() {
+        let context = member_context();
+
+        assert!(context.reverses(&Term::new("ownedBy")));
+        assert!(!context.reverses(&Term::new("scope")));
+        assert!(!context.reverses(&Term::new("undefined")));
     }
 }

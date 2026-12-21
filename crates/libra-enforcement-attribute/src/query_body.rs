@@ -8,7 +8,7 @@
 use crate::{
     error::FilterError,
     filters::{DEFAULT_GEOPROPERTY, check_filter_names, check_ordering},
-    member::{member, member_mut},
+    member::{member, member_mut, object_member, string_member},
     request::{SELECTORS, allows, check_attribute, narrow_projection},
 };
 use jstrict::{Array, Value, object::Object};
@@ -47,14 +47,12 @@ pub fn narrow_query_body(document: &mut Value, restriction: &CompiledAttributeRe
         narrow_projection_member(query, selector, restriction, context)?;
     }
 
-    if let Some(expression) = member(query, "q")?.and_then(Value::as_str) {
+    if let Some(expression) = string_member(query, "q")? {
         check_filter_names(expression, restriction, context)?;
     }
 
-    if let Some(geo) = member(query, "geoQ")?.and_then(Value::as_object) {
-        let named = member(geo, "geoproperty")?
-            .and_then(Value::as_str)
-            .map_or_else(|| Term::new(DEFAULT_GEOPROPERTY), Term::new);
+    if let Some(geo) = object_member(query, "geoQ")? {
+        let named = string_member(geo, "geoproperty")?.map_or_else(|| Term::new(DEFAULT_GEOPROPERTY), Term::new);
 
         if !allows(restriction, &named, context)? {
             return Err(FilterError::AttributeDenied { attribute: named });
@@ -110,8 +108,11 @@ fn narrow_projection_member(
             for element in elements.drain(..) {
                 match element {
                     Value::String(value) => narrowed.extend(narrow_projection(&value, restriction, context)?.map(Value::from)),
-                    // An element that is not a string names nothing, and is the broker's to refuse.
-                    other @ (Value::Null | Value::Boolean(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => narrowed.push(other),
+                    // A broker reading the body as JSON-LD reads the names of a nested array as this
+                    // list's own, and an object as whatever it expands to.
+                    Value::Array(_) | Value::Object(_) => return Err(FilterError::MalformedBody),
+                    // An element that is a scalar names nothing, and is the broker's to refuse.
+                    other @ (Value::Null | Value::Boolean(_) | Value::Number(_)) => narrowed.push(other),
                 }
             }
 
@@ -300,5 +301,24 @@ mod tests {
             narrow_query_body(&mut json!({ "type": "Query", "geometryProperty": 3 }), &picking(&["location"]), &context()),
             Err(FilterError::MalformedBody)
         );
+    }
+
+    #[test]
+    fn a_member_read_here_in_a_shape_a_broker_reads_another_way_is_refused() {
+        let shapes = [
+            json!({ "type": "Query", "q": ["location==1"] }),
+            json!({ "type": "Query", "q": [["location==1"]] }),
+            json!({ "type": "Query", "geoQ": [{ "geometry": "Point", "coordinates": [1, 2], "georel": "near;maxDistance==1", "geoproperty": "location" }] }),
+            json!({ "type": "Query", "geoQ": { "geometry": "Point", "coordinates": [1, 2], "georel": "near;maxDistance==1", "geoproperty": ["location"] } }),
+            json!({ "type": "Query", "attrs": ["speed", ["location"]] }),
+        ];
+
+        for mut document in shapes {
+            assert_eq!(
+                narrow_query_body(&mut document, &omitting(&["location"]), &context()),
+                Err(FilterError::MalformedBody),
+                "{document}"
+            );
+        }
     }
 }

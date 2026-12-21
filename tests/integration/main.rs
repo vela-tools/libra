@@ -29,6 +29,7 @@ mod identity_propagation;
 mod jwks_rotation;
 mod leak_probes;
 mod leak_surfaces;
+mod member_spellings;
 mod narrowing;
 mod parameter_smuggling;
 mod parity;

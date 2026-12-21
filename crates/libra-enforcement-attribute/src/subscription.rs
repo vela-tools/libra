@@ -22,7 +22,7 @@
 use crate::{
     error::FilterError,
     filters::{DEFAULT_GEOPROPERTY, check_filter_names},
-    member::{member, member_mut, remove_member},
+    member::{member, member_mut, object_member, remove_member, string_member},
     request::{allows, restricted_names, terms_in},
 };
 use jstrict::{Value, object::Object};
@@ -62,16 +62,14 @@ fn refuse_forbidden_triggers(subscription: &Object, restriction: &CompiledAttrib
         }
     }
 
-    if let Some(expression) = member(subscription, "q")?.and_then(Value::as_str) {
+    if let Some(expression) = string_member(subscription, "q")? {
         check_filter_names(expression, restriction, context)?;
     }
 
-    if let Some(geo) = member(subscription, "geoQ")?.and_then(Value::as_object) {
+    if let Some(geo) = object_member(subscription, "geoQ")? {
         // A geoQ always filters, so its geoproperty is always read, named or the default when it
         // names none, matching how the broker resolves it.
-        let named = member(geo, "geoproperty")?
-            .and_then(Value::as_str)
-            .map_or_else(|| Term::new(DEFAULT_GEOPROPERTY), Term::new);
+        let named = string_member(geo, "geoproperty")?.map_or_else(|| Term::new(DEFAULT_GEOPROPERTY), Term::new);
 
         if !allows(restriction, &named, context)? {
             return Err(FilterError::AttributeDenied { attribute: named });
@@ -83,10 +81,14 @@ fn refuse_forbidden_triggers(subscription: &Object, restriction: &CompiledAttrib
 
 /// Rewrites the notification projection so the broker emits only allowed attributes.
 fn narrow_notification(subscription: &mut Object, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<(), FilterError> {
-    let Some(notification) = member_mut(subscription, "notification")?.and_then(Value::as_object_mut) else {
+    let notification = match member_mut(subscription, "notification")? {
+        Some(Value::Object(notification)) => notification,
         // A subscription with no notification object is invalid and the broker will refuse it;
         // there is no projection to narrow.
-        return Ok(());
+        None | Some(Value::Null) => return Ok(()),
+        // A broker reading the body as JSON-LD reads the one object of an array as the
+        // notification, and Libra would have narrowed none of it.
+        Some(Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => return Err(FilterError::MalformedBody),
     };
 
     match restriction.action() {
@@ -442,5 +444,42 @@ mod tests {
                 "{document}"
             );
         }
+    }
+    #[test]
+    fn a_member_read_here_in_a_shape_a_broker_reads_another_way_is_refused() {
+        // A JSON-LD broker reads a one-element array, and an array nested in one, as the value it
+        // holds, and the one object of an array as the object.
+        let shapes = [
+            json!({ "type": "Subscription", "q": ["location==1"] }),
+            json!({ "type": "Subscription", "q": [["location==1"]] }),
+            json!({ "type": "Subscription", "q": 1 }),
+            json!({ "type": "Subscription", "geoQ": [{ "geometry": "Point", "coordinates": [1, 2], "georel": "near;maxDistance==1", "geoproperty": "location" }] }),
+            json!({ "type": "Subscription", "geoQ": { "geometry": "Point", "coordinates": [1, 2], "georel": "near;maxDistance==1", "geoproperty": ["location"] } }),
+            json!({ "type": "Subscription", "watchedAttributes": [["location"]] }),
+            json!({ "type": "Subscription", "watchedAttributes": ["speed", { "@id": "location" }] }),
+            json!({ "type": "Subscription", "notification": [{ "endpoint": { "uri": "http://sink.test" } }] }),
+            json!({ "type": "Subscription", "notification": { "omit": [["speed"]], "endpoint": { "uri": "http://sink.test" } } }),
+        ];
+
+        for mut document in shapes {
+            assert_eq!(
+                enforce(&mut document, &omitting(&["location"]), &context()),
+                Err(FilterError::MalformedBody),
+                "{document}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_read_here_written_as_null_is_absent() {
+        let mut document = json!({
+            "type": "Subscription",
+            "entities": [{ "type": "Vehicle" }],
+            "q": null,
+            "geoQ": null,
+            "notification": { "endpoint": { "uri": "http://sink.test" } }
+        });
+
+        enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
     }
 }
