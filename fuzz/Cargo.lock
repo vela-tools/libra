@@ -1968,6 +1968,8 @@ dependencies = [
  "http",
  "jstrict",
  "libra-json-body",
+ "libra-jsonld-context-layer",
+ "libra-jsonld-term-expansion",
  "libra-ngsi-ld-operation",
  "libra-ngsi-ld-operation-layer",
  "libra-ngsi-ld-query",
