@@ -1,11 +1,12 @@
 //! A `scopeQ` expression (ETSI GS CIM 009 v1.9.1 clause 4.19).
 //!
 //! A narrowed expression is written back out and forwarded, so what Libra writes has to read back as
-//! what it meant: the written text parses back to the same expression.
+//! what it meant: the written text parses back to an expression that is written the same way.
 //!
 //! Nothing is regrouped on the way. The grammar has no nesting and no precedence to resolve, so the
-//! written text is the accepted text with every `,` disjunction spelled `|`, and a broker reads the
-//! same alternatives Libra judged.
+//! written text holds the alternatives of the accepted text, each as it was accepted, and a broker
+//! reads the same alternatives Libra judged. Only what means nothing changes: every `,` disjunction
+//! is spelled `|`, one scope in parentheses loses them, and the conjunctions come last.
 //!
 //! An accepted expression holds no control character: no production of the grammar admits one.
 //!
@@ -26,8 +27,15 @@ fuzz_target!(|source: &str| {
     assert!(!source.chars().any(char::is_control), "{source:?}");
 
     let rendered = expression.to_string();
-    assert_eq!(rendered, source.replace(',', "|"), "{source:?}");
-    assert_eq!(ScopeExpression::parse(&rendered).as_ref(), Ok(&expression), "{source:?}");
+    // No disjunction stands inside parentheses, so every one separates two alternatives.
+    let (conjunctions, scopes): (Vec<&str>, Vec<&str>) = source.split([',', '|']).partition(|alternative| alternative.contains(';'));
+    let scopes = scopes.into_iter().map(|scope| scope.trim_start_matches('(').trim_end_matches(')'));
+    assert_eq!(rendered, scopes.chain(conjunctions).collect::<Vec<_>>().join("|"), "{source:?}");
+    assert_eq!(
+        ScopeExpression::parse(&rendered).map(|read| read.to_string()).as_ref(),
+        Ok(&rendered),
+        "{source:?}"
+    );
 
     for scope in expression.scopes() {
         assert!(!scope.as_str().contains([',', '|', ';', '(', ')']), "{source:?}: {scope}");

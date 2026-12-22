@@ -69,7 +69,8 @@ pub struct ScopeExpression {
 enum Alternative {
     /// One scope, possibly with wildcards.
     Scope(ScopePattern),
-    /// `(a;b)`: every scope must hold. Never empty.
+    /// `(a;b)`: every scope must hold. Two scopes at least: one alone in parentheses is a
+    /// [`Self::Scope`].
     ///
     /// A scope here may end in `#`, as the scope syntax allows everywhere, although clause 4.19
     /// reserves that suffix for a scope standing alone. It changes which scopes the operand covers,
@@ -165,6 +166,14 @@ impl ScopeExpression {
 }
 
 impl Alternative {
+    /// The alternative that every one of `scopes` must hold for.
+    fn all_of(scopes: Vec<ScopePattern>) -> Self {
+        match <[ScopePattern; 1]>::try_from(scopes) {
+            Ok([only]) => Self::Scope(only),
+            Err(scopes) => Self::Conjunction(scopes),
+        }
+    }
+
     /// The scopes this alternative names, in order of appearance.
     fn scopes(&self) -> &[ScopePattern] {
         match self {
@@ -227,8 +236,17 @@ impl Display for ScopeExpression {
     /// inside one, would fail a request the restriction allows. A disjunction is always written `|`,
     /// whichever of its two spellings the caller used, and a scope holds no operator, so every scope
     /// written out is one scope to the broker too.
+    ///
+    /// The conjunctions come after the single scopes. The order of a disjunction means nothing, but
+    /// Scorpio 6.0.1 fails with a 500 on whatever follows a closing parenthesis. Written last, one
+    /// conjunction has nothing after it. Two cannot both be last, so Scorpio still fails on those: it
+    /// takes them only bare, which the grammar does not allow and other brokers refuse.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        for (position, alternative) in self.alternatives.iter().enumerate() {
+        let is_scope = |alternative: &&Alternative| matches!(alternative, Alternative::Scope(_));
+        let scopes = self.alternatives.iter().filter(is_scope);
+        let conjunctions = self.alternatives.iter().filter(|alternative| !is_scope(alternative));
+
+        for (position, alternative) in scopes.chain(conjunctions).enumerate() {
             if position > 0 {
                 formatter.write_str("|")?;
             }
@@ -284,7 +302,7 @@ impl<'source> Parser<'source> {
         }
 
         if self.eat(')') {
-            return Ok(Alternative::Conjunction(scopes));
+            return Ok(Alternative::all_of(scopes));
         }
 
         if self.peek().is_some_and(|next| OR_OPERATORS.contains(&next)) {
@@ -410,7 +428,29 @@ mod tests {
     #[test]
     fn a_conjunction_is_a_group_of_scopes() {
         assert_eq!(parse("(/A;/B)"), expression(vec![conjunction(&["/A", "/B"])]));
-        assert_eq!(parse("(/A)"), expression(vec![conjunction(&["/A"])]));
+    }
+
+    #[test]
+    fn one_scope_in_parentheses_is_that_scope() {
+        assert_eq!(parse("(/A)"), expression(vec![scope("/A")]));
+        assert_eq!(parse("(/A)|/B").to_string(), "/A|/B");
+        assert_eq!(narrowed("(/Madrid/#)", &["/Madrid/A", "/Madrid/B"]), "/Madrid/A|/Madrid/B");
+    }
+
+    #[test]
+    fn a_conjunction_is_written_after_every_single_scope() {
+        for (source, rendered) in [
+            ("(/A;/B)|/C", "/C|(/A;/B)"),
+            ("/C|(/A;/B)|/D", "/C|/D|(/A;/B)"),
+            ("(/A;/B)|(/C)", "/C|(/A;/B)"),
+            ("(/A;/B)|/C|(/D;/E)|/F", "/C|/F|(/A;/B)|(/D;/E)"),
+        ] {
+            assert_eq!(parse(source).to_string(), rendered, "{source}");
+        }
+        assert_eq!(
+            narrowed("(/Madrid/A;/Madrid/B)|/Madrid/#", &["/Madrid/A", "/Madrid/B"]),
+            "/Madrid/A|/Madrid/B|(/Madrid/A;/Madrid/B)"
+        );
     }
 
     #[test]
@@ -461,11 +501,10 @@ mod tests {
     fn rendering_round_trips_through_parsing() {
         for source in [
             "/A",
-            "(/A)",
             "(/A;/B)",
             "/A|/B",
-            "(/A;/B)|/C",
-            "/C|(/A;/B)|(/D)",
+            "/C|(/A;/B)",
+            "/C|(/A;/B)|(/D;/E)",
             "/Madrid/+/Parterre1",
             "/Madrid/#",
             "/#",
