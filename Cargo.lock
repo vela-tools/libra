@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "libra"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "clap",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "libra-audit"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "crypto-common 0.2.2",
@@ -2505,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "libra-build-info"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "human-panic",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "libra-config"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "figment2",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-aggregation"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-attribute"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2604,7 +2604,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-member"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "http",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-scope"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-time"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "libra-enforcement-type"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "libra-entity-preflight"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "futures",
  "http",
@@ -2758,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "libra-fetched-body"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "pretty_assertions",
  "reqwest",
@@ -2769,7 +2769,7 @@ dependencies = [
 
 [[package]]
 name = "libra-forwarding"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "http",
  "ipnet",
@@ -2781,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "libra-hardening"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "libra-health"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "libra-identity-jwks",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-api-key"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "bs58",
  "derive_more",
@@ -2832,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-api-key-authenticator"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jiff 1.1.1",
  "libra-identity-api-key",
@@ -2848,7 +2848,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-authenticator"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "libra-policy-model",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-claims"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "libra-policy-model",
  "pretty_assertions",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-jwks"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "arc-swap",
  "derive_more",
@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-jwt"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jsonwebtoken",
  "libra-config",
@@ -2912,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-key-commands"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "clap",
  "jiff 1.1.1",
@@ -2931,7 +2931,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-key-store"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "getrandom 0.4.4",
@@ -2948,7 +2948,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "libra-identity-propagation"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "libra-hardening",
@@ -2979,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "libra-json-body"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http-body-util",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-context"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "futures",
  "iri-rs",
@@ -3021,7 +3021,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-context-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "futures",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "libra-jsonld-term-expansion"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "futures",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "libra-linked-entity-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -3084,7 +3084,7 @@ dependencies = [
 
 [[package]]
 name = "libra-log-capture"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "pretty_assertions",
  "tokio",
@@ -3094,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "libra-logging"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "libra-config",
  "pretty_assertions",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "libra-management-auth"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "http",
@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "libra-metrics"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "axum-prometheus",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-entity-document"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jstrict",
  "libra-ngsi-ld-query",
@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-metadata-index"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jstrict",
  "pretty_assertions",
@@ -3154,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-operation"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "http",
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-operation-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-query"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "http",
@@ -3198,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-query-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-registration"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jstrict",
  "libra-jsonld-term-expansion",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-representation"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "pretty_assertions",
@@ -3232,7 +3232,7 @@ dependencies = [
 
 [[package]]
 name = "libra-ngsi-ld-representation-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "libra-config",
@@ -3248,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-engine"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "jiff 1.1.1",
  "libra-jsonld-term-expansion",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3295,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-model"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "http",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "libra-policy-store"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "arc-swap",
  "libra-config",
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "libra-problem-details"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "hyper",
@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "libra-proxy"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "derive_more",
@@ -3377,7 +3377,7 @@ dependencies = [
 
 [[package]]
 name = "libra-registration-disclosure"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
@@ -3395,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "libra-response-json"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "libra-server"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "hyper",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "libra-tenant"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "http",
  "libra-config",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "libra-tenant-layer"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3493,7 +3493,7 @@ dependencies = [
 
 [[package]]
 name = "libra-test-harness"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "base64 0.23.1",
  "jsonwebtoken",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "libra-upstream-deadlines"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http-body",
@@ -3522,7 +3522,7 @@ dependencies = [
 
 [[package]]
 name = "libra-vex-generator"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "cargo-lock",
  "clap",
@@ -3542,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "libra-via-pseudonym"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "http",
  "pretty_assertions",
@@ -3553,7 +3553,7 @@ dependencies = [
 
 [[package]]
 name = "libra-visible-paging"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "http",
