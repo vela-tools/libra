@@ -1,5 +1,147 @@
 # Changelog
 
+## [1.0.0-beta.3](https://github.com/vela-tools/libra/compare/v1.0.0-beta.2...v1.0.0-beta.3) 🌿 - 2026-12-22
+
+> [!WARNING]
+> This is a pre-release for testing. Anything it adds or changes can still be revised before the stable release.
+
+### Highlights
+
+**This release closes twelve security gaps, so upgrade before you read the rest.** In ten of them, a caller with a valid credential could get past a policy. In another, one request could take Libra down. The last fix hardens Libra in front of brokers that read a `Link` header differently. Several of the fixes refuse requests that used to go through, so check the breaking changes against what your clients send.
+
+**Libra is now tested against four brokers.** Until now the integration suite ran against Scorpio alone. It now runs against Scorpio 6.0.1, Stellio 2.40.0, Orion-LD 1.14.0 and Andromeda 1.1.1 on every change, and each release attaches the results as a PDF, `libra-broker-support-v1.0.0-beta.3.pdf`. The report says what works through each broker, what Libra makes up for and what the broker lacks. Read it before you choose restrictions for your broker. Orion-LD keeps no scopes, for example, so a scope restriction in front of it lets nothing through. Stellio 2.40.0 can still disclose an omitted attribute, so don't rely on an attribute restriction in front of it yet. See [Compatibility](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/deployment.md#compatibility).
+
+**Libra now reads the core context of NGSI-LD v1.9.1.** Earlier releases carried release 1.0 of the core context, which gives `description` and `title` other IRIs than the ones today's brokers store them under. Libra now embeds the version it implements. A request that names an earlier release, or the unversioned address most clients use, is read under v1.9.1 as well, which is what Scorpio and Andromeda do. Contexts that repeat the old definitions, such as the Smart Data Models context, still work.
+
+**HTTP/2 clients can reach an HTTP/1.1 broker.** Libra passed the client's protocol version on to the broker connection, so every request that arrived over HTTP/2 failed with `502` when the broker spoke only HTTP/1.1. Libra now uses the version of its own connection to the broker.
+
+**You can verify every file attached to a release.** The SBOMs, the VEX document and the broker support report each have a build provenance attestation, as the image already did. [The image](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/deployment.md#the-image) has the command that checks one.
+
+### Security
+
+This release fixes eleven vulnerabilities and hardens Libra against a twelfth problem. Every one needs a valid credential. @marek-mraz reported all of them except GHSA-5jr2-qv95-h354, which we found while working on the others. Thank you.
+
+**A query string allowed by a `queries` condition also admits other requests ([GHSA-wj34-fgrm-g8fp](https://github.com/vela-tools/libra/security/advisories/GHSA-wj34-fgrm-g8fp)). High.** A `queries` condition lets you allow one exact query, such as `?type=Vehicle`. Libra compared it with the query string of every request, even one that selects nothing by its query string. So a caller could add `?type=Vehicle` to a read of any entity by id, or to a batch request, and the allow applied. Where the allow covered writes, they could change and delete those entities too. You're affected if an allow names `queries` without a restriction that checks the entities themselves, and your broker ignores the extra parameter. Scorpio 6.0.1 does everywhere we tried, and Stellio 2.40.0 does on a read and a delete by id. The condition now applies only to a read of `/entities` or `/temporal/entities`.
+
+**A deeply nested `scopeQ` takes Libra down ([GHSA-mxpw-g3j9-h94q](https://github.com/vela-tools/libra/security/advisories/GHSA-mxpw-g3j9-h94q)). High.** One request with thousands of nested brackets, or a very long list of scopes, overflowed the stack and aborted the process. Every tenant lost service, and a new process couldn't start for about half a minute, until the old one's lease on the key store ran out. Any caller under a scope restriction could send it, whatever the broker. Libra now reads the filter without recursion and limits it to 128 scopes.
+
+**The results count and the pages of an answer disclose values of entities a restriction withholds ([GHSA-j9qf-82cg-3x8q](https://github.com/vela-tools/libra/security/advisories/GHSA-j9qf-82cg-3x8q)). High.** When a type or scope restriction withheld entities from a query answer, the broker had still matched and counted them. The count reached the caller, and a page came back short, empty or with a link to a next page because of entities they weren't allowed to see. With a `q` on those entities' attributes, a caller allowed only `Vehicle` could work out the `pin` of an entity typed both `Vehicle` and `Vault`, one comparison at a time. A flat join gave the same answer another way, and registration listings leaked like this under a type, scope or attribute restriction. Libra now removes the count, builds these pages itself from the results the caller may see, and refuses a flat join on a query under a type or scope restriction.
+
+**Sub-attributes disclose values an attribute restriction hides ([GHSA-27fv-vrvp-r2rg](https://github.com/vela-tools/libra/security/advisories/GHSA-27fv-vrvp-r2rg)). High.** NGSI-LD lets an attribute carry attributes of its own, such as the `location` a `speed` reading was taken at. Libra removed a hidden attribute only from an entity's own attributes, so an omit of `location` still returned the `location` inside `speed`, and a pick returned every sub-attribute of the attributes it named. A filter such as `q=speed.location` wasn't refused either, and the notifications of a subscription created under the restriction carried the same sub-attributes. You're affected if you use an attribute restriction and your entities have sub-attributes. Libra now filters sub-attributes at every level, refuses a `q` path into a hidden one, and accepts a subscription under an attribute restriction only for simplified notifications.
+
+**Sub-attributes disclose values dated outside a time restriction's window ([GHSA-f7xj-mhpx-m52j](https://github.com/vela-tools/libra/security/advisories/GHSA-f7xj-mhpx-m52j)). High.** A sub-attribute has its own `observedAt`, and Libra never looked at it. So a `speed` observed an hour ago brought along an `accuracy` observed in 2020 to a caller held to the last 24 hours. You're affected if you use a time restriction that allows temporal reads, or one with `current-state = "values-in-window"`, and your entities have sub-attributes. Libra now dates every sub-attribute at every level and removes the ones outside the window. See [The time restriction](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/time-restriction.md#temporal-reads).
+
+**A field written under another JSON-LD name gets past a restriction ([GHSA-5jr2-qv95-h354](https://github.com/vela-tools/libra/security/advisories/GHSA-5jr2-qv95-h354)). High.** To a broker, `scope`, `ngsi-ld:scope`, the full IRI and a term your own context maps onto it are all one field, and it keeps the values of all of them. Libra read only the plain name. A body with an allowed scope under `scope` and a forbidden one under `ngsi-ld:scope` passed a scope restriction, and Scorpio stored both. The same worked for the entity types of a subscription, a `q` on a hidden attribute and the scope of a registration. Libra now refuses a body that writes a field NGSI-LD defines under any name but its own.
+
+**An `@type` keyword or a context alias gives an entity a type a restriction forbids ([GHSA-p5jg-w7r6-928p](https://github.com/vela-tools/libra/security/advisories/GHSA-p5jg-w7r6-928p)). High.** NGSI-LD lets a request write `@type` in place of `type`, and a context can give it any other name. Libra looked only at `type`. A caller allowed to write only Vehicles could create a `Vault`, or add the type `Vault` to a Vehicle they were allowed to write. Any deployment with an entity type restriction on writes is affected, whatever the broker. Libra now reads the type from whichever member the request's context makes `@type`, in entity writes, subscriptions, batch queries and registrations.
+
+**A temporal batch query returns readings an aggregation restriction hides ([GHSA-x89h-vm5h-65f6](https://github.com/vela-tools/libra/security/advisories/GHSA-x89h-vm5h-65f6)). Moderate.** Under `unaggregated = "disallowed"`, a caller should see trends and never the readings behind them. Libra decided from the query string whether a batch query asked for aggregates, while Scorpio 6.0.1 decides from the body. A caller could ask for aggregates in the query string and get every raw reading the broker held. You're affected if you use that setting in front of Scorpio, or another broker that ignores `options` on a batch query. Libra now refuses temporal batch queries under it.
+
+**HEAD requests, 404 bodies and broker warnings disclose what a restriction hides ([GHSA-fcfv-364j-95j3](https://github.com/vela-tools/libra/security/advisories/GHSA-fcfv-364j-95j3)). Moderate.** A registration your restriction hides is answered `404`, as if it didn't exist, but a caller could still tell it apart from one that really doesn't. A `HEAD` on it got `200`, and the body of its `404` differed from the broker's own. When a registered source failed, the `NGSILD-Warning` header on an ordinary read could name the registration too. Under an attribute restriction that omits attributes, a `HEAD` on an entity gave away the length of what was omitted. Libra now answers a `HEAD` as the `GET` it stands for, gives a missing registration and a hidden one the same `404`, and passes the warning on only to callers who may read every registration.
+
+**The attribute index discloses attributes of types an entity type restriction forbids ([GHSA-5pmw-9cp6-q6g2](https://github.com/vela-tools/libra/security/advisories/GHSA-5pmw-9cp6-q6g2)). Moderate.** Libra kept a restricted caller out of a forbidden type's entities, but `/attributes` still named the attributes only that type has, such as a `vaultCode` only your `Vault` entities carry. Attributes that an allowed type shares with a forbidden one kept the counts the forbidden type adds. You're affected if a policy with an entity type restriction covers `discovery`, which every policy that names no `resources` does. Libra now lists an attribute only when the caller may read an entity that can hold it. The `entityCount` of `GET /types/{type}` can still count withheld entities that also have a forbidden type, as [Known limitations](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/security/known-limitations.md) explains.
+
+**A registration that names no attribute registers all of them ([GHSA-hxh9-g34c-97rj](https://github.com/vela-tools/libra/security/advisories/GHSA-hxh9-g34c-97rj)). Moderate.** Under an attribute restriction, Libra checked the attributes a context source registration named. One that names none covers every attribute, the hidden ones included, and it went through. The caller could point it at their own endpoint, see what others ask for and plant values of a hidden attribute in the answers they get. You're affected if callers under an attribute restriction may write registrations and your broker forwards queries to registered sources. Libra now refuses such a registration.
+
+**A `Link` header that repeats `rel` is refused ([GHSA-3889-crmc-59fh](https://github.com/vela-tools/libra/security/advisories/GHSA-3889-crmc-59fh)). Low.** RFC 8288 says only the first `rel` of a link counts, and Libra reads it that way. Antares 0.2.0 reads every one, so a context link hidden behind another `rel` reached it unchecked and could turn an allowed type name into a forbidden type. Libra was right about the header, but two readers shouldn't disagree about it. Scorpio 6.0.1, Stellio 2.39.1, Orion-LD 1.14.0 and Andromeda 1.1.1 aren't affected.
+
+**Upgrading doesn't undo what was created before it.** Subscriptions and registrations stay on your broker as they are, so look through both.
+
+- Delete subscriptions whose `notification.omit` or `notification.pick` follows one of your attribute restrictions and whose `format` isn't `keyValues`. Their notifications still carry sub-attributes. Their owners can create them again through Libra.
+- Delete subscriptions whose entity types, `scopeQ` or `q` reach outside what their creator is allowed.
+- If callers under an attribute restriction can write registrations, delete the ones with a `RegistrationInfo` that names no property and no relationship, unless you know who made them.
+
+### Breaking changes
+
+- **Fields in a request body have to use their NGSI-LD names.** Every caller now gets `400` for a body that writes a field NGSI-LD defines under a prefixed name, a full IRI or a term of their own context, or that names one field twice under two names. So does a body that uses `@nest`, `@graph`, `@included` or `@reverse`, or wraps a value in `@value`, `@list` or `@set` outside an attribute's value. `@id` and `@type` still work in place of `id` and `type`, but an object that names its type twice, such as with `type` beside `@type`, gets `400`. Your own attribute names aren't affected. See [Broker parity](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/reference/jsonld-broker-parity.md#a-member-has-every-name-its-iri-has).
+- **A `queries` condition covers only reads of `/entities` and `/temporal/entities`.** An allow that names `queries` no longer covers a read by id, a batch query, a write, a purge, or a listing of subscriptions or registrations. Those requests get `403` unless another policy allows them, so give them an allow of their own without `queries`. See [Queries as a condition](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/index.md#queries-as-a-condition).
+- **Under a type or scope restriction, Libra pages query answers itself and refuses some pages.** A page that ends past the 1000th result gets `400`, and a page with more than 50 withheld results before its end gets `403`. A request without `limit` gets 20 results. A deep page costs more broker requests than before, 11 at most. Batch and temporal queries are paged the same way, and so are registration listings under a type, scope or attribute restriction. See [The entity type restriction](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/entity-type-restriction.md#reads).
+- **Those answers have no `NGSILD-Results-Count`, and a query can't use `join=flat`.** The count is gone even when the request asks for it with `count=true`, so a client that shows "page 2 of 7" loses the 7. A flat join on a query under a type or scope restriction gets `403`. Use `join=inline` instead, which nests each linked entity in the one that links to it. A flat join on `/entities/{id}` still works. See [Linked entity retrieval](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/linked-entity-retrieval.md#what-is-refused).
+- **Under an attribute restriction, a subscription has to ask for simplified notifications.** A new subscription gets `403` unless its `notification.format` is `keyValues` or `simplified`, and one that names no format is refused too. Notifications go from the broker straight to the subscriber, so Libra can't filter them, and the simplified form is the only one without sub-attributes. The subscriber gets plain values without `observedAt`, `unitCode` or other metadata. See [The attribute restriction](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/attribute-restriction.md#a-subscription-is-narrowed-and-notified-in-the-simplified-representation).
+- **A pick has to name the sub-attributes it keeps.** Under an attribute restriction with a pick, a sub-attribute that isn't on the list is removed. If a policy picks `speed` and your clients read the `accuracy` inside it, add `accuracy` to the list.
+- **A sub-attribute without `observedAt` can drop out of a time-restricted answer.** Libra dates a sub-attribute by its `observedAt`, or by `modifiedAt` when it has none, and removes one it can't date. Stellio 2.40.0 gives sub-attributes no `modifiedAt`, and Andromeda 1.1.1 and Orion-LD 1.14.0 give them none in temporal answers. Behind those brokers, write `observedAt` on the sub-attributes a time-restricted caller should see.
+- **Time-restricted temporal answers have a size limit.** Libra now reads the whole answer to check its dates, up to `[payload] max-body-size-bytes` (2 MiB by default), and answers `502` when it's larger. Ask for less with a narrower window, `lastN` or `limit`, or raise the limit. A time-restricted read also gets `403` when its context gives `observedAt`, `modifiedAt` or `createdAt` a second name.
+- **Under a scope restriction, `scopeQ` has to follow the NGSI-LD grammar.** Scopes joined with `;` need parentheses, as in `(/Madrid/A;/Madrid/B)`. A `;` without them, an "or" inside them, nested parentheses and more than 128 scopes all get `400`. Scorpio 6.0.1 accepts only one such group in a filter and answers `500` to two, so send one query for each group there. See [Scope syntax](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/scope-restriction.md#scope-syntax).
+- **Temporal batch queries are refused under `unaggregated = "disallowed"`.** `POST /temporal/entityOperations/query` gets `403`, because brokers don't agree on where such a query asks for aggregates. `GET /temporal/entities` asks the same query and still works. Where raw readings are allowed but `min-period-duration` is set, an aggregated batch query needs its time window in the `temporalQ` of the body. See [Temporal batch queries](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/policies/aggregation-restriction.md#temporal-batch-queries).
+- **Under an attribute restriction, a registration has to name its attributes.** Each `RegistrationInfo` needs at least one allowed property or relationship. One that names none gets `403`.
+- **The type and attribute index costs more broker requests under an entity type restriction.** Each attribute that an allowed type shares with a forbidden one takes a query of its own. If you have 20 such attributes, a `GET /attributes` takes 22 broker requests instead of one. When the broker can't answer one of them, the caller gets `502`. An attribute held by more than 50 withheld entities before the first readable one is left out.
+- **Fewer callers get `NGSILD-Warning`.** Only a caller who may read registrations by id with no type, scope or attribute restriction still gets the header. If a client relies on it to spot partial answers, let it read registrations or watch the broker's logs instead.
+- **The broker sees a `GET` where your client sent a `HEAD`.** It does the full work of the read, and Libra drops the body. Libra's audit record still says `HEAD`.
+- **A `Link` header that repeats a parameter gets `400`.** That covers `rel`, `type`, `media`, `title` and `title*` within one link, for every caller.
+- **`limit`, `offset`, `count` and `details` have to be lower case.** `Limit=5` or `Details=true` gets `400` for every caller, as `Type=` and `Q=` already did.
+- **`[jsonld] core-context` no longer replaces the core context.** It now gives the built-in one another address, such as a mirror your clients name. If you used it to pin an older revision, remove it. See [the configuration reference](https://github.com/vela-tools/libra/blob/v1.0.0-beta.3/docs/reference/configuration.md).
+
+### Changes
+
+#### 🔒 Security
+
+- drop counts, page visible results
+- filter attributes at every level
+- read body members as brokers do
+- parse scopeQ without recursion
+- close HEAD, 404 and warning leaks
+- enforce type restriction on `@type` aliases
+- narrow the type and attribute index
+- refuse registering every attribute
+- refuse a Link that repeats rel
+- limit queries to collection queries
+- date sub-attributes at every level
+- refuse temporal batch queries
+
+#### 🐛 Bug Fixes
+
+- write scopeQ conjunctions last
+- lift Stellio test broker connection ceiling
+- forward an HTTP/2 request as HTTP/1.1
+- read the core context as NGSI-LD v1.9.1
+
+<details>
+<summary>Internal changes (21)</summary>
+
+#### 📚 Documentation
+
+- update docs and vex
+- name the beta.3 image
+- update
+- label the fail-closed guarantees
+
+#### 📦 Dependencies
+
+- update stellio
+- update base images
+
+#### 🏗️ Build
+
+- update the fuzz lockfile
+
+#### 👷 CI
+
+- attest the files attached to releases
+- attach broker support report to releases
+- update actions
+
+#### 🧪 Tests
+
+- warm Scorpio's tenant creation
+- write the tenant a read test relies on
+- record inline-context refusal
+- record Orion-LD context-channel deviation
+- add broker version to matrix
+- run the suite against multiple brokers
+
+#### 🎨 Style
+
+- format code
+- format
+
+#### 🧹 Chores
+
+- update dependencies
+- point the chrono VEX ruling at 0.4.46
+- update dependencies
+
+</details>
+
 ## [1.0.0-beta.2](https://github.com/vela-tools/libra/compare/v1.0.0-beta.1...v1.0.0-beta.2) 🌿 - 2026-12-03
 
 > [!WARNING]
@@ -57,58 +199,7 @@ This release fixes four vulnerabilities. In each one, a caller with nothing more
 - render absolute iri relationship names without escaping dots
 - render absolute iri paths without escaping dots
 
-<details>
-<summary>Internal changes (27)</summary>
-
-#### 🔧 Refactor
-
-- fold name validation into config section name
-
-#### 📚 Documentation
-
-- name the beta.2 image
-- describe SBOMs, VEX and licences
-
-#### 📦 Dependencies
-
-- use rust 1.100.1
-
-#### 🏗️ Build
-
-- drop the git-cliff version check
-- release in two steps with release.sh
-- adopt the new changelog format
-- auditable image with licence texts
-- generate the image's OpenVEX document
-- generate third-party licences
-- use distroless base
-
-#### 👷 CI
-
-- run taplo on every pull request
-- attest SBOMs and VEX to the image
-- update workflows
-- stop dependabot from labelling pull requests
-- make newest pre-release latest until first stable release
-- add cargo machete workflow
-- drop dependabot docker-compose updates
-- re-enable fuzz workflow
-
-#### 🧪 Tests
-
-- cover caller kind admission result in policy model ([#5](https://github.com/vela-tools/libra/issues/5))
-
-#### 🧹 Chores
-
-- **deny:** check unsound crates everywhere
-- **deny:** check unmaintained crates everywhere
-- update dependencies
-- label issue forms by kind and add conformance, performance, docs and note forms
-- sync cliff configuration with cassiopeia
-- sync fuzz lockfile after dependency cleanup
-- remove unused dependencies
-
-</details>
+This list leaves out 27 internal changes. The [commit history](https://github.com/vela-tools/libra/compare/v1.0.0-beta.1...v1.0.0-beta.2) has them.
 
 ## [1.0.0-beta.1](https://github.com/vela-tools/libra/releases/tag/v1.0.0-beta.1) 🌿 - 2026-11-02
 
