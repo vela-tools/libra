@@ -71,9 +71,9 @@ unsound = "all"
 # regenerate the document: `cargo run -p libra-vex-generator -- generate`.
 #
 # The first is an "unmaintained" advisory rather than a vulnerability. `proc-macro-error` is a
-# build-time dependency of `static-automata-macros`, reached through jsonld -> jsonld-core ->
-# langtag -> static-automata. It runs inside the compiler and does not ship in the binary. Exit
-# condition: upstream moving `static-automata` off it. Re-check on every bump.
+# build-time dependency of `static-regular-grammar`, reached through jsonld -> jsonld-serialization ->
+# xsd-rs. It runs inside the compiler and does not ship in the binary. Exit condition: upstream
+# moving `static-regular-grammar` off it. Re-check on every bump.
 #
 # The second is an "unmaintained" advisory as well. chrono ships in the binary, reached through
 # jsonld -> jsonld-serialization -> xsd-rs, and the advisory names no flaw in it. Exit condition:
@@ -84,7 +84,7 @@ unsound = "all"
 # ship in the binary, and shadow-rs calls neither function the advisories name. Exit condition:
 # shadow-rs moving to git2 0.21.
 ignore = [
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macros of static-automata-macros 1.1.0, static-regular-grammar 2.0.2 and str-newtype-derive 2.0.0 use it, so it runs while Libra compiles and none of its code is in the binary." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macro of static-regular-grammar 2.0.2 uses it, so it runs while Libra compiles and none of its code is in the binary." },
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists." },
     { id = "RUSTSEC-2026-0183", reason = "git2 0.20.4 is unsound when a caller lists the references of a remote. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never lists a remote. It runs while Libra compiles and none of its code is in the binary." },
     { id = "RUSTSEC-2026-0184", reason = "git2 0.20.4 is unsound when a caller reads the signature of a blame hunk built from a buffer. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never blames a file. It runs while Libra compiles and none of its code is in the binary." },
