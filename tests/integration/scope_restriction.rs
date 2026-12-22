@@ -11,7 +11,7 @@ use libra_test_harness::{
     identity::token,
     proxy::Proxy,
     proxy_settings::ProxySettings,
-    stack::Endpoints,
+    stack::{BrokerKind, Endpoints},
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -42,9 +42,11 @@ fn seed_scoped(stack: &Endpoints, scope: &str) -> String {
     seed_typed(stack, "Garden", scope)
 }
 
-/// Seeds an entity of `kind` carrying `scope`, and reports its identifier.
-fn seed_typed(stack: &Endpoints, kind: &str, scope: &str) -> String {
+/// Seeds an entity of `kind` carrying `scope`, one scope or an array of them, and reports its
+/// identifier.
+fn seed_typed(stack: &Endpoints, kind: &str, scope: impl Into<Value>) -> String {
     let id = unique_id(kind);
+    let scope = scope.into();
     create(
         stack,
         Some(TENANT),
@@ -221,4 +223,112 @@ fn a_comma_disjunction_in_a_query_reaches_nothing_outside_the_allowed_scope() {
 
     assert_eq!(ids, [inside.as_str()]);
     assert_eq!(count, None, "a scope-restricted answer carries no count of what it withheld");
+}
+
+/// Four entities of a type of their own, in scopes of their own inside the allowed one.
+struct ScopedGardens {
+    kind: String,
+    /// The scope levels `A`, `B`, `C` and `D`, as whole paths.
+    scopes: [String; 4],
+    in_a_and_b: String,
+    in_a_and_c: String,
+    in_d: String,
+}
+
+impl ScopedGardens {
+    fn seed(stack: &Endpoints) -> Self {
+        let kind = format!("GroupGarden{}", unique_id("Kind").rsplit(':').next().unwrap_or_default().replace('-', ""));
+        // Scorpio answers a disjunction of scopes with entities of every type, so the scopes are
+        // this test's own as the type is.
+        let scopes = ["A", "B", "C", "D"].map(|level| format!("/Madrid/Gardens/{kind}/{level}"));
+        let [a, b, c, d] = &scopes;
+        seed_typed(stack, &kind, a.as_str());
+
+        Self {
+            in_a_and_b: seed_typed(stack, &kind, json!([a, b])),
+            in_a_and_c: seed_typed(stack, &kind, json!([a, c])),
+            in_d: seed_typed(stack, &kind, d.as_str()),
+            kind,
+            scopes,
+        }
+    }
+
+    /// The status of a query filtered by `scope_q`, and the identifiers it answers with, sorted.
+    fn query(&self, proxy: &Proxy, scope_q: &str) -> (StatusCode, Vec<String>) {
+        let response = proxy
+            .get(&format!("/ngsi-ld/v1/entities?type={}&scopeQ={scope_q}", self.kind))
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+        let status = response.status();
+        let answer: Value = response.json().expect("the answer should be JSON");
+        let mut ids: Vec<String> = answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entity| entity.get("id")?.as_str().map(str::to_owned))
+            .collect();
+        ids.sort();
+
+        (status, ids)
+    }
+}
+
+#[test]
+fn a_conjunction_beside_other_scopes_is_answered_wherever_it_is_written() {
+    // Scorpio 6.0.1 answers 500 to a filter that goes on after a closing parenthesis, whether the
+    // parentheses hold one scope or several. Libra writes the conjunction last and one scope without
+    // parentheses, so the caller may write them in any order.
+    let stack = require_stack!(group::SCOPE_RESTRICTION);
+    let gardens = ScopedGardens::seed(&stack);
+    let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
+    let [a, b, _, d] = &gardens.scopes;
+    let mut expected = vec![gardens.in_a_and_b.clone(), gardens.in_d.clone()];
+    expected.sort();
+
+    let lacking = divergence::keeps_no_scopes(&stack);
+    for scope_q in [
+        format!("({a};{b})|{d}"),
+        format!("{d}|({a};{b})"),
+        format!("({d})|({a};{b})"),
+        format!("({a};{b}),({d})"),
+    ] {
+        let (status, ids) = gardens.query(&proxy, &scope_q);
+
+        if lacking {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{scope_q}");
+            continue;
+        }
+        assert_eq!((status, &ids), (StatusCode::OK, &expected), "{scope_q}");
+    }
+    if stack.kind == BrokerKind::Scorpio {
+        stack.worked_around("answers 500 to a `scopeQ` that goes on after a closing parenthesis");
+    }
+}
+
+#[test]
+fn several_conjunctions_in_a_query_are_answered() {
+    // Clause 4.19 writes each conjunction in parentheses, so one of two is followed by the other
+    // and no order avoids what Scorpio 6.0.1 fails on. It takes them without parentheses, which the
+    // clause does not allow and the other brokers refuse.
+    let stack = require_stack!(group::SCOPE_RESTRICTION);
+    let gardens = ScopedGardens::seed(&stack);
+    let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
+    let [a, b, c, _] = &gardens.scopes;
+    let mut expected = vec![gardens.in_a_and_b.clone(), gardens.in_a_and_c.clone()];
+    expected.sort();
+
+    let (status, ids) = gardens.query(&proxy, &format!("({a};{b})|({a};{c})"));
+
+    if divergence::keeps_no_scopes(&stack) {
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        return;
+    }
+    if stack.kind == BrokerKind::Scorpio {
+        stack.deviates("answers 500 to a `scopeQ` of two conjunctions");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        return;
+    }
+    assert_eq!((status, ids), (StatusCode::OK, expected));
 }
