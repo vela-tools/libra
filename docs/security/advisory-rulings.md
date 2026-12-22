@@ -1,6 +1,6 @@
 # Advisory rulings
 
-Libra's release gates fail on any security advisory against a crate in its dependency graph, including advisories that report a crate as unmaintained or unsound, and including crates Libra reaches only through other crates. Four advisories are ruled not to affect the image. The image's [OpenVEX](https://openvex.dev/) document tells vulnerability scanners the same, so a scan of the image does not report them as open. This page explains how to use the document and holds the proof behind each ruling. The proofs hold for the dependency versions this release locks: chrono 0.4.45, proc-macro-error 1.0.4 and git2 0.20.4.
+Libra's release gates fail on any security advisory against a crate in its dependency graph, including advisories that report a crate as unmaintained or unsound, and including crates Libra reaches only through other crates. Four advisories are ruled not to affect the image. The image's [OpenVEX](https://openvex.dev/) document tells vulnerability scanners the same, so a scan of the image does not report them as open. This page explains how to use the document and holds the proof behind each ruling. The proofs hold for the dependency versions this release locks: chrono 0.4.46, proc-macro-error 1.0.4 and git2 0.20.4.
 
 ## The document
 
@@ -27,11 +27,11 @@ The binary carries the list of crates it was built from, which is where SBOM gen
 
 ## RUSTSEC-2026-0543: chrono is unmaintained
 
-The advisory reports that chrono is unmaintained and names no flaw in it. chrono 0.4.45 is in the binary. It reaches it through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists. The binary holds chrono, but no vulnerable code. The justification is `vulnerable_code_not_present`.
+The advisory reports that chrono is unmaintained and names no flaw in it. chrono 0.4.46 is in the binary. It reaches it through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists. The binary holds chrono, but no vulnerable code. The justification is `vulnerable_code_not_present`.
 
 ## RUSTSEC-2024-0370: proc-macro-error is unmaintained
 
-The advisory reports that proc-macro-error is unmaintained and names no flaw in it. `cargo tree -p libra --target x86_64-unknown-linux-gnu -e normal,build -i proc-macro-error --locked --depth 1` lists static-automata-macros 1.1.0, static-regular-grammar 2.0.2 and str-newtype-derive 2.0.0 as the only crates that depend on proc-macro-error 1.0.4, and all three are procedural macros. A procedural macro runs inside the compiler while Libra compiles, so neither it nor proc-macro-error is linked into the binary. The justification is `component_not_present`.
+The advisory reports that proc-macro-error is unmaintained and names no flaw in it. `cargo tree -p libra --target x86_64-unknown-linux-gnu -e normal,build -i proc-macro-error --locked --depth 1` lists static-regular-grammar 2.0.2 as the only crate that depends on proc-macro-error 1.0.4, and it is a procedural macro. A procedural macro runs inside the compiler while Libra compiles, so neither it nor proc-macro-error is linked into the binary. The justification is `component_not_present`.
 
 ## RUSTSEC-2026-0183 and RUSTSEC-2026-0184: git2 is unsound
 
