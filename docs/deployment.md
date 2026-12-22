@@ -108,7 +108,15 @@ Libra targets NGSI-LD v1.9.1 (ETSI GS CIM 009 v1.9.1). The resource paths it cla
 
 Libra is built to the specification, not to a particular broker: it relies on what NGSI-LD v1.9.1 requires of a broker and on nothing a single implementation adds. The broker it is tested against at the moment is Scorpio 6.0.1, on PostgreSQL 17.5 with PostGIS 3.5.2. All of them come from upstream images. `tests/brokers/scorpio.yaml` pins both by image digest, and CI runs the end-to-end suite and the broker parity harness against that stack on every change, and refuses a change that fails them. These are the versions that this documentation's statements about broker behaviour were checked against.
 
-CI also runs both suites against Stellio 2.40.0, Orion-LD 1.14.0 and Andromeda 1.1.1 on every change, each from a stack pinned the same way, and reports a failure there rather than refusing the change. What each of the four supports, lacks or does differently is in the broker support matrix [Testing](testing.md) describes. Some of it decides what a policy can do in front of that broker: Orion-LD keeps no scopes, so a scope restriction there reaches nothing, and Stellio 2.40.0 discloses an omitted attribute in two places, so it is not yet tested.
+CI also runs both suites against Stellio 2.40.0, Orion-LD 1.14.0 and Andromeda 1.1.1 on every change, each from a stack pinned the same way, and reports a failure there rather than refusing the change. What each of the four supports, lacks or does differently is in the broker support matrix [Testing](testing.md) describes. Some of it decides what a policy can do in front of that broker. Orion-LD keeps no scopes, so a scope restriction there reaches nothing.
+
+Stellio 2.40.0 does not count as tested yet, because an attribute that a restriction omits can still reach the caller behind it, in three places:
+
+- **`title` and `description` of some entities.** Stellio stores the two under other IRIs when an entity is written with a context that defines them as release 1.0 of the core context did. Omitting either name then misses the stored attribute.
+- **GeoJSON answers.** Stellio labels them `application/json`, so Libra reads the feature as a plain entity and does not find the attribute in it.
+- **Notifications.** Stellio stores the `omit` that Libra writes into a subscription and does not apply it, so the subscriber receives the attribute.
+
+Do not rely on an attribute restriction in front of Stellio until these are closed.
 
 Any other NGSI-LD broker, and any other version of these brokers, is untested until the two suites [Testing](testing.md) describes have passed against it. The parity harness matters most. Libra's JSON-LD rules were established by probing a broker. They cover what a caller-supplied context does to a term and which context channels a request may use. A broker that answers differently is one where Libra authorizes a request under a meaning the broker does not share. Fronting another broker means adding it beside the others, as [Testing](testing.md) describes, and treating every failure as a question about what Libra authorizes.
 
