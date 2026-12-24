@@ -7,7 +7,10 @@
 
 use crate::{error::FilterError, names::is_structural};
 use jstrict::Value;
-use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
+use libra_jsonld_term_expansion::{
+    name::{ExpandedIri, Term},
+    resolved::ResolvedContext,
+};
 use libra_ngsi_ld_query::{parameter_name::ParameterName, parameters::QueryParameters, projection::Projection};
 use libra_policy_model::attribute::{AttributeAction, CompiledAttributeRestriction};
 
@@ -161,9 +164,17 @@ pub fn narrow_selectors(parameters: &mut QueryParameters, restriction: &Compiled
 /// Returns [`FilterError::Inexpressible`] if an attribute has no name that the context expands
 /// back to it.
 pub fn restricted_names(restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<Vec<String>, FilterError> {
-    restriction
-        .attributes()
-        .iter()
+    compact_names(restriction.attributes(), context)
+}
+
+/// The name of each attribute, compacted under the request's context.
+///
+/// # Errors
+///
+/// As [`restricted_names`].
+pub(crate) fn compact_names<'a>(attributes: impl IntoIterator<Item = &'a ExpandedIri>, context: &ResolvedContext) -> Result<Vec<String>, FilterError> {
+    attributes
+        .into_iter()
         .map(|iri| context.compact(iri).map(|name| name.as_str().to_owned()).ok_or(FilterError::Inexpressible))
         .collect()
 }
@@ -231,7 +242,6 @@ mod tests {
         query_body::narrow_query_body,
     };
     use jstrict::json;
-    use libra_jsonld_term_expansion::name::ExpandedIri;
     use pretty_assertions::assert_eq;
 
     /// A pick of `urn:example:speed` under a caller context that defines `urn` without marking it a

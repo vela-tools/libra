@@ -211,7 +211,10 @@ impl CoreContextLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libra_jsonld_term_expansion::name::{ExpandedIri, Term};
+    use libra_jsonld_term_expansion::{
+        core_releases::other_iris,
+        name::{CORE_NAMESPACE, ExpandedIri, Term},
+    };
     use pretty_assertions::assert_eq;
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
@@ -308,6 +311,31 @@ mod tests {
         for (term, earlier) in EARLIER_MEANINGS {
             let now = expanded(term).expect("the core context defines the term");
             assert!(now != ExpandedIri::new(earlier), "{term} means the same in release 1.9");
+        }
+    }
+
+    #[test]
+    fn every_core_term_is_found_from_the_iris_another_release_gives_its_name() {
+        // A release that defines the term does so in the core namespace, and one that does not
+        // leaves it to the vocabulary.
+        let core = core();
+
+        for term in core.defined_terms() {
+            let Some(now) = core.expand(&term) else { continue };
+
+            for elsewhere in [CORE_NAMESPACE.as_str(), DEFAULT_CONTEXT_VOCABULARY.as_str()] {
+                let iri = ExpandedIri::new(format!("{elsewhere}{term}"));
+                assert!(iri == now || other_iris(&iri, &core).contains(&now), "{iri} does not lead to {now}");
+                assert!(iri == now || other_iris(&now, &core).contains(&iri), "{now} does not lead to {iri}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_earlier_meaning_is_one_of_the_iris_of_its_term() {
+        for (term, earlier) in EARLIER_MEANINGS {
+            let now = expanded(term).expect("the core context defines the term");
+            assert!(other_iris(&now, &core()).contains(&ExpandedIri::new(earlier)), "{term}");
         }
     }
 

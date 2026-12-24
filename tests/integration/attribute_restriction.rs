@@ -14,7 +14,7 @@ use libra_test_harness::{
     proxy_settings::ProxySettings,
     stack::Endpoints,
 };
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde_json::json;
 
 /// The tenant these entities live in.
@@ -83,8 +83,10 @@ fn an_omitted_attribute_is_absent_from_the_response() {
 /// A context written against release 1.0 of the core context, shaped as the Smart Data Models
 /// context is. It restates `description` and `title` with the core-vocabulary IRIs that release gave
 /// them, where release 1.9 gives them Dublin Core ones, and it restates the core terms an entity is
-/// built from, `datasetId` among them.
+/// built from, `datasetId` among them. `name` is release 1.0's as well, and release 1.9 has no such
+/// term.
 const RELEASE_1_0_RESTATEMENT: &str = r#"{"@context":{
+    "name": "https://uri.etsi.org/ngsi-ld/name",
     "description": "https://uri.etsi.org/ngsi-ld/description",
     "title": "https://uri.etsi.org/ngsi-ld/title",
     "id": "@id",
@@ -121,18 +123,119 @@ fn an_attribute_written_under_a_release_1_0_restatement_stays_omitted() {
     let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"description\", \"title\"]");
     let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
 
-    // No context on the read: the broker compacts against the core context alone.
-    let response = proxy
-        .get(&format!("/ngsi-ld/v1/entities/{id}"))
-        .header("NGSILD-Tenant", TENANT)
-        .bearer_auth(token("writer"))
-        .send()
-        .expect("the proxy should answer");
+    assert_withheld(&proxy, &id);
 
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response.text().unwrap_or_default();
-    assert!(body.contains("brand"), "everything not omitted should still be there: {body}");
-    assert!(!body.contains("withheld"), "an omitted attribute reached the caller: {body}");
+    // A filter on it would say through which entities come back what the answer withholds.
+    for name in ["title", "ngsi-ld:title"] {
+        let response = proxy
+            .get(&format!("/ngsi-ld/v1/entities?type=Vehicle&q={name}==%22withheld%20title%22"))
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "a filter on {name}");
+    }
+}
+
+/// The unversioned address of the core context, which serves release 1.0 and which clients name more
+/// often than any other. Libra reads it as release 1.9.
+const RELEASE_1_0: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld";
+
+/// Checks that an entity's withheld values reach nobody, whichever release the reader names.
+fn assert_withheld(proxy: &Proxy, id: &str) {
+    for link in [None, Some(RELEASE_1_0), Some(SEED_CONTEXT)] {
+        let mut request = proxy
+            .get(&format!("/ngsi-ld/v1/entities/{id}"))
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"));
+        if let Some(context) = link {
+            request = request.header(
+                "Link",
+                format!("<{context}>; rel=\"http://www.w3.org/ns/json-ld#context\"; type=\"application/ld+json\""),
+            );
+        }
+        let response = request.send().expect("the proxy should answer");
+
+        assert_eq!(response.status(), StatusCode::OK, "{link:?}");
+        let body = response.text().unwrap_or_default();
+        assert!(body.contains("brand"), "everything not omitted should still be there, {link:?}: {body}");
+        assert!(!body.contains("withheld"), "an omitted attribute reached the caller, {link:?}: {body}");
+    }
+}
+
+#[test]
+fn a_name_only_release_1_0_defines_stays_omitted_whichever_release_wrote_it() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let restating = Origin::serving_brokers("application/ld+json", RELEASE_1_0_RESTATEMENT);
+    // `name` is release 1.0's, in the core namespace. Release 1.9 leaves it to the default context.
+    // Stellio and Orion-LD apply release 1.0 when a request names it, and every broker applies the
+    // restating context, so each of the two IRIs is stored, and an answer can call either one `name`.
+    let written: Vec<String> = [
+        json!(SEED_CONTEXT),
+        json!(RELEASE_1_0),
+        json!([format!("{}/context.jsonld", restating.url()), SEED_CONTEXT]),
+    ]
+    .into_iter()
+    .map(|context| {
+        let id = unique_id("Vehicle");
+        create(
+            &stack,
+            Some(TENANT),
+            &json!({
+                "@context": context,
+                "id": id,
+                "type": "Vehicle",
+                "brand": { "type": "Property", "value": "Example" },
+                "name": { "type": "Property", "value": "withheld name" }
+            }),
+        );
+        id
+    })
+    .collect();
+
+    // As a policy declaring no context names it, and as one declaring a Smart Data Models one does.
+    for omitted in ["name", "https://uri.etsi.org/ngsi-ld/name"] {
+        let policies = policy_with(&format!("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"{omitted}\"]"));
+        let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
+
+        for id in &written {
+            assert_withheld(&proxy, id);
+        }
+    }
+}
+
+#[test]
+fn a_hidden_attribute_cannot_be_changed_under_the_iri_another_core_release_gives_it() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let id = seed_vehicle(&stack);
+    let policies = policy_with("[policy.access.attribute]\naction = \"omit\"\nattributes = [\"title\"]")
+        .replace("operations = [\"read\"]", "operations = [\"read\", \"write\"]");
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &policies));
+
+    for name in [
+        "title",
+        "http%3A%2F%2Fpurl.org%2Fdc%2Fterms%2Ftitle",
+        "https%3A%2F%2Furi.etsi.org%2Fngsi-ld%2Ftitle",
+        "ngsi-ld:title",
+    ] {
+        let path = format!("/ngsi-ld/v1/entities/{id}/attrs/{name}");
+        let change = proxy
+            .request(Method::PATCH, &path)
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .json(&json!({ "type": "Property", "value": "changed" }))
+            .send()
+            .expect("the proxy should answer");
+        assert_eq!(change.status(), StatusCode::FORBIDDEN, "changing {name}");
+
+        let removal = proxy
+            .request(Method::DELETE, &path)
+            .header("NGSILD-Tenant", TENANT)
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+        assert_eq!(removal.status(), StatusCode::FORBIDDEN, "removing {name}");
+    }
 }
 
 #[test]

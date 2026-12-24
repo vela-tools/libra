@@ -10,7 +10,6 @@ publish.workspace = true
 
 [dependencies]
 libra-json-body.workspace = true
-libra-jsonld-context.workspace = true
 libra-jsonld-context-layer.workspace = true
 libra-jsonld-term-expansion.workspace = true
 libra-linked-entity-layer.workspace = true
@@ -35,6 +34,7 @@ tracing = "0.1.45"
 
 [dev-dependencies]
 libra-config.workspace = true
+libra-jsonld-context.workspace = true
 libra-log-capture.workspace = true
 libra-ngsi-ld-representation-layer.workspace = true
 http-body-util = "0.1.5"

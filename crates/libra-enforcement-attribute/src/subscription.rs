@@ -57,7 +57,6 @@ use crate::{
     request::{allows, restricted_names, terms_in},
 };
 use jstrict::{Value, object::Object};
-use libra_jsonld_context::core_context::EARLIER_MEANINGS;
 use libra_jsonld_term_expansion::{
     name::{ExpandedIri, Term},
     resolved::ResolvedContext,
@@ -65,7 +64,7 @@ use libra_jsonld_term_expansion::{
 use libra_ngsi_ld_query::projection::is_attribute_name;
 use libra_ngsi_ld_representation::representation::Representation;
 use libra_policy_model::attribute::{AttributeAction, CompiledAttributeRestriction};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, iter};
 
 /// The most names one hidden attribute is omitted under.
 ///
@@ -187,7 +186,7 @@ fn narrow_by_omission(notification: &mut Object, restriction: &CompiledAttribute
     };
 
     for attribute in restriction.attributes() {
-        omitted.extend(omitted_names(attribute, context)?);
+        omitted.extend(omitted_names(attribute, restriction.other_iris(attribute), context)?);
     }
     set_names(notification, "omit", omitted);
 
@@ -213,19 +212,18 @@ fn narrow_by_omission(notification: &mut Object, restriction: &CompiledAttribute
 
 /// Every name a notification has to omit for `attribute` to stay out of it.
 ///
-/// A core term that release 1.0 of the core context gave another IRI is omitted under that one too.
-/// Stellio stores `description` under it when an entity is written with a context that restates the
-/// term that way, as the Smart Data Models context does.
-fn omitted_names(attribute: &ExpandedIri, context: &ResolvedContext) -> Result<BTreeSet<String>, FilterError> {
-    let mut names = names_of(attribute, context)?;
-    if !names.iter().any(|name| is_attribute_name(name)) {
-        return Err(FilterError::UnnamedInNotification);
+/// `other_iris` are what other releases of the core context call it. Stellio stores `description`
+/// under release 1.0's IRI when an entity is written with a context that restates the term that way,
+/// as the Smart Data Models context does. One name the projection grammar can write, for any of the
+/// IRIs, is enough: they are one attribute.
+fn omitted_names(attribute: &ExpandedIri, other_iris: &[ExpandedIri], context: &ResolvedContext) -> Result<BTreeSet<String>, FilterError> {
+    let mut names = BTreeSet::new();
+    for iri in iter::once(attribute).chain(other_iris) {
+        names.extend(names_of(iri, context)?);
     }
 
-    for (term, earlier) in EARLIER_MEANINGS {
-        if context.expand(&Term::new(term)).as_ref() == Some(attribute) {
-            names.extend(names_of(&ExpandedIri::new(earlier), context)?);
-        }
+    if !names.iter().any(|name| is_attribute_name(name)) {
+        return Err(FilterError::UnnamedInNotification);
     }
 
     Ok(names)
@@ -308,6 +306,7 @@ mod tests {
     use super::*;
     use crate::{fixtures::with_core, pointer::at};
     use jstrict::json;
+    use libra_policy_model::{attribute::AttributeRestriction, policy::PolicyId};
     use pretty_assertions::assert_eq;
 
     /// The caller's definitions, then the core context, as every request's context is composed.
@@ -331,6 +330,18 @@ mod tests {
 
     fn picking(terms: &[&str]) -> CompiledAttributeRestriction {
         CompiledAttributeRestriction::new(AttributeAction::Pick, terms.iter().map(|term| iri(term)).collect())
+    }
+
+    /// An omit restriction as a policy that declares no context compiles to.
+    fn authored(names: &[&str]) -> CompiledAttributeRestriction {
+        let core = with_core("{}");
+
+        AttributeRestriction {
+            action: AttributeAction::Omit,
+            attributes: names.iter().map(|name| Term::new(*name)).collect(),
+        }
+        .compile(&PolicyId::new("p").expect("the policy id is legal"), &core, &core)
+        .expect("the restriction should compile")
     }
 
     /// Every name of the core term `location`.
@@ -412,19 +423,43 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_core_term_is_omitted_under_the_iri_release_1_0_gave_it_as_well() {
-        let omit = narrowed_omit(&omitting(&["description"]), &context());
+    fn a_hidden_core_term_is_omitted_under_the_iris_other_core_releases_give_it_as_well() {
+        let omit = narrowed_omit(&authored(&["description"]), &with_core("{}"));
 
         assert_eq!(
             omit,
             [
                 "description",
                 "http://purl.org/dc/terms/description",
+                "http://uri.etsi.org/ngsi-ld/default-context/description",
                 "http://uri.etsi.org/ngsi-ld/description",
+                "https://uri.etsi.org/ngsi-ld/default-context/description",
                 "https://uri.etsi.org/ngsi-ld/description",
+                "ngsi-ld:default-context/description",
                 "ngsi-ld:description"
             ]
         );
+    }
+
+    #[test]
+    fn a_core_name_is_nameable_whichever_of_its_iris_the_policy_or_the_context_uses() {
+        // Under the first context `name` is the default vocabulary's, under the second release 1.0's.
+        // The bare IRIs have no short name of their own under either.
+        let policies: [&[&str]; 4] = [
+            &["name"],
+            &["https://uri.etsi.org/ngsi-ld/name"],
+            &["title", "https://uri.etsi.org/ngsi-ld/title", "http://purl.org/dc/terms/title"],
+            &["https://uri.etsi.org/ngsi-ld/title"],
+        ];
+
+        for policy in policies {
+            for caller in ["{}", r#"{"name": "https://uri.etsi.org/ngsi-ld/name"}"#] {
+                let omit = narrowed_omit(&authored(policy), &with_core(caller));
+                let short = if policy[0].ends_with("name") { "name" } else { "title" };
+
+                assert!(omit.contains(&short.to_owned()), "{policy:?} under {caller}: {omit:?}");
+            }
+        }
     }
 
     #[test]

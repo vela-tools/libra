@@ -158,7 +158,7 @@ mod tests {
                 aggregation: None,
             },
         }
-        .compile(&context())
+        .compile(&context(), &context())
         .unwrap()
     }
 

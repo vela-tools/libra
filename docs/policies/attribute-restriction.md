@@ -12,6 +12,16 @@ attributes = ["location", "observedAt"]
 
 There is **no implicit exemption list**. `location`, `createdAt`, `modifiedAt` and the rest are ordinary attributes, and a policy that names one means it. Only `id`, `type` and `@context` are exempt. They say what a document is, rather than holding data in it.
 
+## An omitted name is hidden under every IRI it has
+
+The releases of the NGSI-LD core context don't agree on every name. Release 1.0 has `title` at `https://uri.etsi.org/ngsi-ld/title`, and release 1.9 at `http://purl.org/dc/terms/title`. Release 1.0 defines `name`, and release 1.9 leaves it to the default vocabulary. The Smart Data Models context still gives both the IRIs of release 1.0. A broker may store an attribute, or name it in an answer, under the IRI of either release, whichever one the policy was written against. [Broker parity](../reference/jsonld-broker-parity.md) lists what each broker does.
+
+So an `omit` of `title` hides all of them, whether the policy writes the term or one of the IRIs. The same goes for every name of the core context and of the default vocabulary: `https://uri.etsi.org/ngsi-ld/name` and `https://uri.etsi.org/ngsi-ld/default-context/name` are one attribute to an `omit`. Reads, filters, writes and the `notification.omit` of a subscription all follow.
+
+An attribute of a data model has one IRI, and only that one is hidden. If your entities are written with a data model's context, declare that context in the policy file, or write the IRI.
+
+A `pick` isn't widened this way. It allows the IRI each of its names stands for, so an attribute stored under another release's IRI can be missing from the answer. To allow it as well, list that IRI beside the name.
+
 ## Both halves are enforced
 
 The request is narrowed where it can be, and the response is filtered regardless. A broker may ignore `attrs`, which is only a hint. "Everything except these" cannot be written as a request selector at all, so trusting the narrowing alone would leave the enforcement to the broker.

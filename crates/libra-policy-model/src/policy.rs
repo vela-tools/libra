@@ -109,12 +109,14 @@ impl Policy {
         self.condition.is_satisfiable() && self.access.is_satisfiable()
     }
 
-    /// Expands every name in the policy against `context`.
+    /// Expands every name in the policy against `context`, the one its file declares.
+    ///
+    /// `core` is the core context alone, which says what else an omitted attribute is called.
     ///
     /// # Errors
     ///
     /// Returns [`CompileError`] if any name has no meaning in that context.
-    pub fn compile(&self, context: &ResolvedContext) -> Result<CompiledPolicy, CompileError> {
+    pub fn compile(&self, context: &ResolvedContext, core: &ResolvedContext) -> Result<CompiledPolicy, CompileError> {
         let id = &self.id;
         self.check_shape()?;
 
@@ -123,7 +125,7 @@ impl Policy {
             description: self.description.clone(), // compiling borrows the parsed policy
             priority: self.priority,
             condition: self.condition.compile(id, context)?,
-            access: self.access.compile(id, context)?,
+            access: self.access.compile(id, context, core)?,
         })
     }
 }
@@ -239,7 +241,7 @@ mod tests {
     #[test]
     fn a_policy_compiles_its_names_to_iris() {
         let file: PolicyFile = toml::from_str(FILE).unwrap();
-        let compiled = file.policy[0].compile(&context()).unwrap();
+        let compiled = file.policy[0].compile(&context(), &context()).unwrap();
 
         assert_eq!(
             compiled.condition.entity_types.as_ref().map(Vec::len),
@@ -313,7 +315,7 @@ mod tests {
         let source = format!("id = \"p\"\npriority = 1\n[condition]\n{condition}\n[access]\n{access}");
         let policy: Policy = toml::from_str(&source).unwrap();
 
-        policy.compile(&context())
+        policy.compile(&context(), &context())
     }
 
     const OMIT: &str = "effect = \"allow\"\n[access.attribute]\naction = \"omit\"\nattributes = [\"location\"]";

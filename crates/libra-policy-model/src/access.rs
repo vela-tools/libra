@@ -60,11 +60,13 @@ impl Access {
 
     /// Expands every name in the access block against the policy's declared context.
     ///
+    /// `core` is the core context alone, for an attribute restriction.
+    ///
     /// # Errors
     ///
     /// Returns [`CompileError::UnexpandableTerm`] if a type or attribute name has no meaning in
     /// that context.
-    pub fn compile(&self, policy: &PolicyId, context: &ResolvedContext) -> Result<CompiledAccess, CompileError> {
+    pub fn compile(&self, policy: &PolicyId, context: &ResolvedContext, core: &ResolvedContext) -> Result<CompiledAccess, CompileError> {
         // The restrictions that need no expansion are cloned once, here: compiling borrows the
         // parsed policy, and every decision after this shares the compiled copy.
         Ok(CompiledAccess {
@@ -79,7 +81,7 @@ impl Access {
             attribute: self
                 .attribute
                 .as_ref()
-                .map(|restriction| restriction.compile(policy, context).map(Arc::new))
+                .map(|restriction| restriction.compile(policy, context, core).map(Arc::new))
                 .transpose()?,
             aggregation: self.aggregation.clone().map(Arc::new),
         })
@@ -190,7 +192,7 @@ mod tests {
             "#,
         );
 
-        assert!(deny.compile(&PolicyId::new("p").unwrap(), &context()).is_ok());
+        assert!(deny.compile(&PolicyId::new("p").unwrap(), &context(), &context()).is_ok());
     }
 
     #[test]
@@ -204,7 +206,7 @@ mod tests {
             "#,
         );
 
-        let compiled = allow.compile(&PolicyId::new("p").unwrap(), &context()).unwrap();
+        let compiled = allow.compile(&PolicyId::new("p").unwrap(), &context(), &context()).unwrap();
 
         assert_eq!(compiled.aggregation.as_deref(), allow.aggregation.as_ref());
     }

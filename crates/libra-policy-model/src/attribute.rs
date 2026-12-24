@@ -12,10 +12,12 @@ use crate::{
     policy::PolicyId,
 };
 use libra_jsonld_term_expansion::{
+    core_releases::other_iris,
     name::{ExpandedIri, Term},
     resolved::ResolvedContext,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
+use std::collections::BTreeMap;
 
 /// Whether the listed attributes are the only ones allowed, or the only ones forbidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,10 +44,15 @@ pub struct AttributeRestriction {
 impl AttributeRestriction {
     /// Expands every attribute name against the policy's declared context.
     ///
+    /// `core` is the core context alone. An omitted attribute stays hidden under every IRI a release
+    /// of it gives the attribute's name, because a broker may store or return the attribute under
+    /// another one than the policy's name expands to (see [`libra_jsonld_term_expansion::core_releases`]).
+    /// A picked attribute is the one IRI it names: the others are for hiding, never for allowing.
+    ///
     /// # Errors
     ///
     /// Returns [`CompileError::UnexpandableTerm`] if an attribute has no meaning in that context.
-    pub fn compile(&self, policy: &PolicyId, context: &ResolvedContext) -> Result<CompiledAttributeRestriction, CompileError> {
+    pub fn compile(&self, policy: &PolicyId, context: &ResolvedContext, core: &ResolvedContext) -> Result<CompiledAttributeRestriction, CompileError> {
         // As in [`crate::entity_type::TypeRestriction::compile`]: the deserializer is not the only
         // way one of these is built, and an empty list means something different from what it
         // looks like.
@@ -66,13 +73,17 @@ impl AttributeRestriction {
             })?);
         }
 
-        attributes.sort();
-        attributes.dedup();
+        let mut restriction = CompiledAttributeRestriction::new(self.action, attributes);
+        if self.action == AttributeAction::Omit {
+            restriction.other_iris = restriction
+                .attributes
+                .iter()
+                // Cloned because the map owns its keys and the list keeps the attributes.
+                .map(|attribute| (attribute.clone(), other_iris(attribute, core)))
+                .collect();
+        }
 
-        Ok(CompiledAttributeRestriction {
-            action: self.action,
-            attributes,
-        })
+        Ok(restriction)
     }
 }
 
@@ -81,19 +92,27 @@ impl AttributeRestriction {
 pub struct CompiledAttributeRestriction {
     action: AttributeAction,
     attributes: Vec<ExpandedIri>,
+    /// The IRIs each omitted attribute has under other releases of the core context. Empty for a
+    /// pick.
+    other_iris: BTreeMap<ExpandedIri, Vec<ExpandedIri>>,
 }
 
 impl CompiledAttributeRestriction {
     /// Builds a restriction directly.
     ///
     /// The engine needs this: the effective restriction for a request is derived from every
-    /// matching policy rather than taken from one of them.
+    /// matching policy rather than taken from one of them. The list is taken as it stands: an omit
+    /// built this way hides the IRIs it names and no other, unlike one that is compiled.
     #[must_use]
     pub fn new(action: AttributeAction, mut attributes: Vec<ExpandedIri>) -> Self {
         attributes.sort();
         attributes.dedup();
 
-        Self { action, attributes }
+        Self {
+            action,
+            attributes,
+            other_iris: BTreeMap::new(),
+        }
     }
 
     /// Whether the list allows or forbids.
@@ -108,6 +127,14 @@ impl CompiledAttributeRestriction {
         &self.attributes
     }
 
+    /// The other IRIs `attribute`, one this restriction omits, is hidden under. It is for a
+    /// restriction a broker is asked to apply: [`CompiledAttributeRestriction::allows`] reads them
+    /// already.
+    #[must_use]
+    pub fn other_iris(&self, attribute: &ExpandedIri) -> &[ExpandedIri] {
+        self.other_iris.get(attribute).map_or(&[], Vec::as_slice)
+    }
+
     /// Whether this restriction allows `attribute`.
     #[must_use]
     pub fn allows(&self, attribute: &ExpandedIri) -> bool {
@@ -115,7 +142,7 @@ impl CompiledAttributeRestriction {
 
         match self.action {
             AttributeAction::Pick => listed,
-            AttributeAction::Omit => !listed,
+            AttributeAction::Omit => !listed && !self.other_iris.values().flatten().any(|other| other == attribute),
         }
     }
 }
@@ -161,7 +188,7 @@ mod tests {
     fn restriction(source: &str) -> CompiledAttributeRestriction {
         toml::from_str::<AttributeRestriction>(source)
             .unwrap()
-            .compile(&PolicyId::new("p").unwrap(), &context())
+            .compile(&PolicyId::new("p").unwrap(), &context(), &context())
             .unwrap()
     }
 
@@ -208,7 +235,7 @@ mod tests {
             attributes: Vec::new(),
         };
 
-        assert!(built.compile(&PolicyId::new("built-in-code").unwrap(), &context()).is_err());
+        assert!(built.compile(&PolicyId::new("built-in-code").unwrap(), &context(), &context()).is_err());
     }
 
     #[test]
@@ -216,7 +243,102 @@ mod tests {
         let bare = ResolvedContext::from_json(r#"{"speed": "https://example.test/speed"}"#).unwrap();
         let authored: AttributeRestriction = toml::from_str("action = \"pick\"\nattributes = [\"mystery\"]").unwrap();
 
-        assert!(authored.compile(&PolicyId::new("p").unwrap(), &bare).is_err());
+        assert!(authored.compile(&PolicyId::new("p").unwrap(), &bare, &bare).is_err());
+    }
+
+    /// The core context's shape, for what an omitted attribute is called under other releases of it.
+    fn core() -> ResolvedContext {
+        ResolvedContext::from_json(
+            r#"{
+                "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "title": "http://purl.org/dc/terms/title",
+                "location": "https://uri.etsi.org/ngsi-ld/location"
+            }"#,
+        )
+        .unwrap()
+    }
+
+    /// `attribute` restricted by `action`, authored under a data-model context that restates `title`
+    /// and `name` as release 1.0 of the core context gave them. The core context is applied last.
+    fn authored(action: AttributeAction, attribute: &str) -> CompiledAttributeRestriction {
+        let context = ResolvedContext::from_json(
+            r#"{
+                "@vocab": "https://uri.etsi.org/ngsi-ld/default-context/",
+                "speed": "https://uri.fiware.org/ns/data-models#speed",
+                "name": "https://uri.etsi.org/ngsi-ld/name",
+                "title": "http://purl.org/dc/terms/title"
+            }"#,
+        )
+        .unwrap();
+
+        AttributeRestriction {
+            action,
+            attributes: vec![Term::new(attribute)],
+        }
+        .compile(&PolicyId::new("p").unwrap(), &context, &core())
+        .unwrap()
+    }
+
+    const TITLE: [&str; 3] = [
+        "http://purl.org/dc/terms/title",
+        "https://uri.etsi.org/ngsi-ld/title",
+        "https://uri.etsi.org/ngsi-ld/default-context/title",
+    ];
+    const NAME: [&str; 2] = ["https://uri.etsi.org/ngsi-ld/name", "https://uri.etsi.org/ngsi-ld/default-context/name"];
+
+    #[test]
+    fn an_omitted_attribute_is_hidden_under_every_iri_a_core_release_gives_its_name() {
+        // By its term, and by each of its IRIs.
+        for (name, iris) in [("title", TITLE.as_slice()), ("name", NAME.as_slice())] {
+            for spelling in iris.iter().copied().chain([name]) {
+                let omit = authored(AttributeAction::Omit, spelling);
+
+                for iri in iris {
+                    assert!(!omit.allows(&ExpandedIri::new(*iri)), "omitting {spelling} left {iri}");
+                }
+                let [named] = omit.attributes() else {
+                    panic!("the policy names one attribute");
+                };
+                assert_eq!(omit.other_iris(named).len(), iris.len() - 1);
+                assert!(omit.allows(&ExpandedIri::new("https://uri.etsi.org/ngsi-ld/default-context/brand")));
+            }
+        }
+    }
+
+    #[test]
+    fn a_data_model_attribute_is_hidden_under_its_own_iri_alone() {
+        let omit = authored(AttributeAction::Omit, "speed");
+
+        assert_eq!(omit.other_iris(&omit.attributes()[0]), []);
+        assert!(!omit.allows(&ExpandedIri::new("https://uri.fiware.org/ns/data-models#speed")));
+        assert!(omit.allows(&ExpandedIri::new("https://uri.etsi.org/ngsi-ld/default-context/speed")));
+    }
+
+    #[test]
+    fn a_picked_attribute_is_the_one_iri_it_names() {
+        let pick = authored(AttributeAction::Pick, "title");
+
+        assert_eq!(pick.other_iris(&pick.attributes()[0]), []);
+        assert!(pick.allows(&ExpandedIri::new(TITLE[0])));
+        for other in &TITLE[1..] {
+            assert!(!pick.allows(&ExpandedIri::new(*other)), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_omit_naming_two_iris_of_one_attribute_keeps_the_others_of_each() {
+        // A policy may list the IRIs beside the term, though it no longer has to.
+
+        let omit = AttributeRestriction {
+            action: AttributeAction::Omit,
+            attributes: vec![Term::new(TITLE[0]), Term::new(TITLE[1])],
+        }
+        .compile(&PolicyId::new("p").unwrap(), &core(), &core())
+        .unwrap();
+
+        assert_eq!(omit.attributes(), [ExpandedIri::new(TITLE[0]), ExpandedIri::new(TITLE[1])]);
+        assert_eq!(omit.other_iris(&ExpandedIri::new(TITLE[0])), [TITLE[2], TITLE[1]].map(ExpandedIri::new));
+        assert_eq!(omit.other_iris(&ExpandedIri::new(TITLE[1])), [TITLE[0], TITLE[2]].map(ExpandedIri::new));
     }
 
     #[test]

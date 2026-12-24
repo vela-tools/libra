@@ -16,7 +16,7 @@ fuzz_target!(|source: &str| {
 
     for policy in &file.policy {
         if policy.is_satisfiable() {
-            let _ = policy.compile(core_context::resolved());
+            let _ = policy.compile(core_context::resolved(), core_context::resolved());
         }
     }
 });

@@ -102,7 +102,7 @@ mod tests {
         let compiled = file
             .policy
             .iter()
-            .map(|policy| policy.compile(&context).expect("the policy should compile"))
+            .map(|policy| policy.compile(&context, &context).expect("the policy should compile"))
             .collect();
 
         PolicySnapshot::new(compiled, default_effect)

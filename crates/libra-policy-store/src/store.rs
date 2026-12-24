@@ -219,7 +219,7 @@ async fn read_file(path: &Path, resolver: &ContextResolver) -> Result<Vec<Compil
     for policy in &file.policy {
         check(policy, path)?;
 
-        compiled.push(policy.compile(&context).map_err(|source| PolicyStoreError::Compile {
+        compiled.push(policy.compile(&context, resolver.core()).map_err(|source| PolicyStoreError::Compile {
             path: path.to_path_buf(),
             source,
         })?);
@@ -246,6 +246,7 @@ fn check(policy: &Policy, path: &Path) -> Result<(), PolicyStoreError> {
 mod tests {
     use super::*;
     use libra_config::jsonld::JsonLd;
+    use libra_jsonld_term_expansion::name::ExpandedIri;
     use libra_log_capture::captured;
     use libra_policy_model::{aggregation::AggregationRestriction, duration::IsoDuration};
     use pretty_assertions::assert_eq;
@@ -355,6 +356,31 @@ mod tests {
             hourly.and_then(AggregationRestriction::min_period_duration).map(IsoDuration::as_secs),
             Some(3600)
         );
+    }
+
+    #[tokio::test]
+    async fn an_omitted_attribute_is_loaded_with_the_iris_other_core_releases_give_it() {
+        // The embedded core context has `title` in Dublin Core, and release 1.0 had it in its own
+        // namespace.
+        let omitting = r#"
+            [[policy]]
+            id = "untitled"
+            priority = 50
+
+            [policy.access]
+            effect = "allow"
+
+            [policy.access.attribute]
+            action = "omit"
+            attributes = ["title"]
+        "#;
+        let store = load(&[("a.toml", omitting)]).await.expect("the policy should load");
+        let snapshot = store.snapshot();
+        let restriction = snapshot.policies()[0].access.attribute.as_deref().expect("the policy restricts attributes");
+
+        for iri in ["http://purl.org/dc/terms/title", "https://uri.etsi.org/ngsi-ld/title"] {
+            assert!(!restriction.allows(&ExpandedIri::new(iri)), "{iri}");
+        }
     }
 
     #[tokio::test]
