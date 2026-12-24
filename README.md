@@ -80,7 +80,7 @@ services:
         condition: service_healthy
 
   libra:
-    image: ghcr.io/vela-tools/libra:v1.0.0-beta.3
+    image: ghcr.io/vela-tools/libra:v1.0.0-beta.4
     ports:
       - "5667:5667"
     environment:
