@@ -23,7 +23,7 @@ axum = "0.8.9"
 http = "1.6.0"
 jstrict = "0.16.2"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tower = { version = "0.5.3", features = ["util"] }
 
 [dev-dependencies]

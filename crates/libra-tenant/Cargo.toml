@@ -13,7 +13,7 @@ libra-config.workspace = true
 libra-policy-model.workspace = true
 http = "1.6.0"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

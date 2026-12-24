@@ -16,7 +16,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 secrecy = "0.10.3"
 sha2 = "0.11.3"
 subtle = "2.6.1"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 ulid = { version = "3.0.0", default-features = false }
 zeroize = "1.9.2"
 

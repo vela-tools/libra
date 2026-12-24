@@ -14,7 +14,7 @@ libra-problem-details.workspace = true
 axum = "0.8.9"
 http = "1.6.0"
 http-body-util = "0.1.5"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["sync"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-helmet = "0.3.0"

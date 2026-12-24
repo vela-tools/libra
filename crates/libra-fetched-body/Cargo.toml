@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 reqwest = "0.13.5"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

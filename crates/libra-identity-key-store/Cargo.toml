@@ -15,7 +15,7 @@ derive_more = { version = "2.1.1", features = ["display"] }
 getrandom = "0.4.4"
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["derive", "macros", "migrate", "runtime-tokio", "sqlite"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 ulid = { version = "3.0.0", default-features = false }
 
 [dev-dependencies]

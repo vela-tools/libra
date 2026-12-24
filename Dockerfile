@@ -8,12 +8,12 @@ FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e
 ARG CARGO_ABOUT_VERSION=0.9.3
 ARG CARGO_AUDIT_VERSION=0.23.0
 ARG CARGO_AUDITABLE_VERSION=0.7.8
-ARG CARGO_CHEF_VERSION=0.1.78
+ARG CARGO_CHEF_VERSION=0.1.79
 RUN set -eu; \
     arch="$(uname -m)"; \
     case "$arch" in \
-        x86_64) about=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4; audit=b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59; auditable=6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033; chef=aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d ;; \
-        aarch64) about=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e; audit=00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8; auditable=3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5; chef=cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d ;; \
+        x86_64) about=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4; audit=b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59; auditable=6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033; chef=691dab93f98ca8d9008a2fa2968cb66fc536ccd62e3654ab798c147f7e0625f5 ;; \
+        aarch64) about=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e; audit=00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8; auditable=3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5; chef=88e7cc098891895068489621dd2fb70612f4d1576fe20d8e97b9dc5932dfca17 ;; \
         *) echo "no pinned cargo tools for $arch" >&2; exit 1 ;; \
     esac; \
     fetch() { \

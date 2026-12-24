@@ -17,3 +17,7 @@ crates = ["git2@0.20.4"]
 [RUSTSEC-2026-0184]
 justification = "component_not_present"
 crates = ["git2@0.20.4"]
+
+[RUSTSEC-2026-0706]
+justification = "component_not_present"
+crates = ["git2@0.20.4"]

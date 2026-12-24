@@ -14,7 +14,7 @@ libra-jsonld-context.workspace = true
 libra-jsonld-term-expansion.workspace = true
 libra-policy-model.workspace = true
 arc-swap = "1.9.5"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["fs", "sync"] }
 toml = "1.2.3"
 tracing = "0.1.45"

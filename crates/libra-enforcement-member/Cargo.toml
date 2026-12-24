@@ -19,7 +19,7 @@ libra-response-json.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
 http = "1.6.0"
 jstrict = "0.16.2"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 libra-jsonld-term-expansion.workspace = true

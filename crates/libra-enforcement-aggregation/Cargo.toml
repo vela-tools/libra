@@ -25,7 +25,7 @@ http = "1.6.0"
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 jstrict = "0.16.2"
 tempora = "0.1.0"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.45"
 
