@@ -309,6 +309,42 @@ impl ResolvedContext {
             .chain([Term::new(iri.as_str())])
             .find(|name| self.expand(name).as_ref() == Some(iri))
     }
+
+    /// Every name this context has for an IRI, each expanding back to it.
+    ///
+    /// They are the terms defined as the IRI, the compact IRIs its prefixes make of it, what is left
+    /// of it after the vocabulary, and the IRI itself, for every spelling the IRI is recorded from.
+    /// A name may come more than once, and a caller's context can define any number of them.
+    ///
+    /// [`ResolvedContext::compact`] answers with one name, for a request a broker expands. This is
+    /// for text a broker compares with an answer it compacted itself: which of the names it wrote
+    /// there depends on the value (a term's type and container choose it, JSON-LD 1.1 section 4.1.5
+    /// and the term selection algorithm), and on whether the broker applied the core context as
+    /// Libra does.
+    pub fn names<'a>(&'a self, iri: &'a ExpandedIri) -> impl Iterator<Item = Term> + 'a {
+        let vocabulary = self.context.vocabulary().map(JsonLdTerm::as_str);
+
+        iri.spellings()
+            .flat_map(move |spelling| {
+                let relative = vocabulary.and_then(|vocabulary| spelling.strip_prefix(vocabulary)).map(Term::new);
+                let in_full = Term::new(spelling.as_str());
+                let defined = self.context.definitions().iter().filter_map(move |binding| match binding {
+                    BindingRef::Normal(key, definition) if !definition.reverse_property => {
+                        let Some(JsonLdTerm::Id(Id::Valid(mapping))) = definition.value() else {
+                            return None;
+                        };
+                        match spelling.strip_prefix(mapping.as_str())? {
+                            "" => Some(Term::new(key.as_str())),
+                            suffix => definition.prefix.then(|| Term::new(format!("{key}:{suffix}"))),
+                        }
+                    }
+                    BindingRef::Normal(..) | BindingRef::Type(_) => None,
+                });
+
+                relative.into_iter().chain([in_full]).chain(defined)
+            })
+            .filter(|name| self.expand(name).as_ref() == Some(iri))
+    }
 }
 
 #[cfg(test)]
@@ -565,6 +601,100 @@ mod tests {
         let unknown = ExpandedIri::new("https://elsewhere.test/Thing");
 
         assert_eq!(context().compact(&unknown), Some(Term::new("https://elsewhere.test/Thing")));
+    }
+
+    /// The names of `iri`, ordered and without repeats.
+    fn names(context: &str, iri: &str) -> Vec<String> {
+        let context = ResolvedContext::from_json(context).unwrap();
+        let mut names: Vec<String> = context.names(&ExpandedIri::new(iri)).map(|name| name.as_str().to_owned()).collect();
+        names.sort();
+        names.dedup();
+
+        names
+    }
+
+    #[test]
+    fn an_iri_under_the_vocabulary_is_named_by_what_follows_it() {
+        assert_eq!(
+            names(r#"{"@vocab": "https://example.test/"}"#, "https://example.test/brand"),
+            ["brand", "https://example.test/brand"]
+        );
+    }
+
+    #[test]
+    fn what_follows_the_vocabulary_is_no_name_when_the_context_defines_it_otherwise() {
+        // Release 1.0 of the core context defines `name`, so a `name` under the default vocabulary
+        // is written there as a compact IRI.
+        assert_eq!(
+            names(
+                r#"{"@vocab": "https://e.test/v/", "e": "https://e.test/", "name": "https://e.test/name"}"#,
+                "https://e.test/v/name"
+            ),
+            ["e:v/name", "https://e.test/v/name"]
+        );
+    }
+
+    #[test]
+    fn every_term_of_an_iri_is_a_name_of_it_whatever_values_it_takes() {
+        // JSON-LD writes an attribute, a node object, as `linked` before `brand`: the term typed
+        // `@id` is preferred for a node.
+        assert_eq!(
+            names(
+                r#"{"brand": "https://e.test/brand", "linked": {"@id": "https://e.test/brand", "@type": "@id"}, "other": "https://e.test/other"}"#,
+                "https://e.test/brand"
+            ),
+            ["brand", "https://e.test/brand", "linked"]
+        );
+    }
+
+    #[test]
+    fn every_prefix_of_an_iri_makes_a_name_of_it() {
+        assert_eq!(
+            names(
+                r#"{"e": "https://e.test/", "f": "https://e.test/v#", "plain": "https://e.test/v"}"#,
+                "https://e.test/v#brand"
+            ),
+            ["e:v#brand", "f:brand", "https://e.test/v#brand"],
+            "`plain` ends in no gen-delim, so it is no prefix"
+        );
+    }
+
+    #[test]
+    fn a_core_iri_is_named_in_both_its_spellings() {
+        assert_eq!(
+            names(
+                r#"{"ngsi-ld": "https://uri.etsi.org/ngsi-ld/", "old": "http://uri.etsi.org/ngsi-ld/", "place": "http://uri.etsi.org/ngsi-ld/location"}"#,
+                "https://uri.etsi.org/ngsi-ld/location"
+            ),
+            [
+                "http://uri.etsi.org/ngsi-ld/location",
+                "https://uri.etsi.org/ngsi-ld/location",
+                "ngsi-ld:location",
+                "old:location",
+                "place"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reverse_property_is_no_name_of_the_iri_it_reverses() {
+        assert_eq!(
+            names(r#"{"brandOf": {"@reverse": "https://e.test/brand"}}"#, "https://e.test/brand"),
+            ["https://e.test/brand"]
+        );
+    }
+
+    #[test]
+    fn a_name_the_context_reads_another_way_is_left_out() {
+        // `e:brand` is a term of its own here, and `urn:x` is ambiguous between JSON-LD 1.0 and 1.1.
+        assert_eq!(
+            names(
+                r#"{"e": "https://e.test/", "e:brand": "https://e.test/brand", "b": "https://e.test/brand"}"#,
+                "https://e.test/brand"
+            ),
+            ["b", "e:brand", "https://e.test/brand"]
+        );
+        assert_eq!(names(r#"{"urn": "https://elsewhere.test/x"}"#, "urn:example:secret"), Vec::<String>::new());
     }
 
     #[test]

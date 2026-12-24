@@ -1529,6 +1529,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_subscription_naming_a_notification_context_is_refused_before_the_broker() {
+        // NGSI-LD 5.2.12: the broker compacts the notification under `jsonldContext`, where a hidden
+        // attribute can carry any name, so no projection Libra writes reaches it.
+        let body = r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"jsonldContext":"https://attacker.test/c.jsonld","notification":{"format":"keyValues","endpoint":{"uri":"http://sink.test"}}}"#;
+
+        for action in [AttributeAction::Omit, AttributeAction::Pick] {
+            let (status, seen) = refused(Method::POST, "/ngsi-ld/v1/subscriptions", decision(action, &["location"]), body).await;
+
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(seen.uri(), "");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_subscription_that_cannot_omit_a_hidden_attribute_is_a_bad_request() {
+        // Another context would make it a good one, which a 403 would not say.
+        let body = r#"{"type":"Subscription","entities":[{"type":"Vehicle"}],"notification":{"format":"keyValues","endpoint":{"uri":"http://sink.test"}}}"#;
+
+        let (status, seen) = refused(
+            Method::POST,
+            "/ngsi-ld/v1/subscriptions",
+            decision(AttributeAction::Omit, &["https://example.test/secret"]),
+            body,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(seen.uri(), "");
+    }
+
+    #[tokio::test]
     async fn subscriptions_are_forwarded_without_a_restriction() {
         for (method, uri) in [
             (Method::GET, "/ngsi-ld/v1/subscriptions"),

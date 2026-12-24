@@ -33,6 +33,18 @@ pub const PROJECTION_PARAMETERS: [ParameterName; 3] = [ParameterName::ATTRS, Par
 /// Characters that end an attribute name.
 const NAME_TERMINATORS: [char; 4] = [',', '|', '{', '}'];
 
+/// Whether `name` is an `AttrName`, the only name the projection language can write.
+///
+/// Clause 4.9 gives it as a letter followed by letters, digits and `_`. An IRI and a compact IRI are
+/// neither, and what a broker does with one in a projection is its own choice. [`Projection::parse`]
+/// accepts them all the same: a caller may send the IRI in place of a term.
+#[must_use]
+pub fn is_attribute_name(name: &str) -> bool {
+    let mut characters = name.chars();
+
+    characters.next().is_some_and(char::is_alphabetic) && characters.all(|character| character.is_alphanumeric() || character == '_')
+}
+
 /// Which of the two projections a value was written for (NGSI-LD clause 4.21).
 ///
 /// The same list of names means opposite things under the two: `pick` keeps what it lists and
@@ -272,6 +284,16 @@ mod tests {
 
     fn context() -> ResolvedContext {
         ResolvedContext::from_json(r#"{"@vocab": "https://example.test/"}"#).unwrap()
+    }
+
+    #[test]
+    fn an_attribute_name_is_a_letter_then_letters_digits_and_underscores() {
+        for name in ["brand", "b", "NO2", "co2_level", "température", "速度"] {
+            assert!(is_attribute_name(name), "{name}");
+        }
+        for name in ["", "_brand", "2brand", "hy-phen", "ngsi-ld:brand", "a.b", "a b", "https://example.test/brand"] {
+            assert!(!is_attribute_name(name), "{name}");
+        }
     }
 
     #[test]

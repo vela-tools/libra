@@ -110,12 +110,11 @@ Libra is built to the specification, not to a particular broker: it relies on wh
 
 CI also runs both suites against Stellio 2.40.0, Orion-LD 1.14.0 and Andromeda 1.1.1 on every change, each from a stack pinned the same way, and reports a failure there rather than refusing the change. What each of the four supports, lacks or does differently is in the broker support matrix [Testing](testing.md) describes. Some of it decides what a policy can do in front of that broker. Orion-LD keeps no scopes, so a scope restriction there reaches nothing.
 
-Stellio 2.40.0 does not count as tested yet, because an attribute that a restriction omits can still reach the caller behind it, in two places:
+Stellio 2.40.0 does not count as tested yet, because an attribute that a restriction omits can still reach the caller behind it, in one place:
 
 - **`title` and `description` of some entities.** Stellio stores the two under other IRIs when an entity is written with a context that defines them as release 1.0 of the core context did. Omitting either name then misses the stored attribute.
-- **Notifications.** Stellio stores the `omit` that Libra writes into a subscription and does not apply it, so the subscriber receives the attribute.
 
-Do not rely on an attribute restriction in front of Stellio until these are closed.
+Do not rely on an attribute restriction in front of Stellio until this is closed.
 
 Stellio also labels its GeoJSON answers `application/json`. Libra filters them as GeoJSON all the same, and [Every representation is filtered](policies/attribute-restriction.md#every-representation-is-filtered) says when it refuses one instead.
 
@@ -126,6 +125,8 @@ Pin the broker's version in your deployment the way the test stack pins it, by d
 ## Upgrading
 
 Startup is all-or-nothing, so a bad upgrade fails visibly rather than serving with something missing: an unfetchable JWKS, an unresolvable context, a policy naming a term that cannot be expanded, a policy or a configuration section that nothing in the image claims, all stop the process. Roll a canary and watch it come ready before replacing the fleet.
+
+Subscriptions live in the broker, narrowed the way the release that accepted them narrowed them. When a release changes how a subscription is narrowed under an attribute restriction, the ones created before the upgrade keep the old projection. Have them deleted and created again.
 
 Moving into this image from a build with more in it, or from no gateway at all, is the case worth rehearsing. A policy carrying a key nothing here reads, or a configuration with a section nothing here claims, stops the process. For a policy, the message names the file, the line and the key:
 

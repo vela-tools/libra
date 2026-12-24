@@ -81,6 +81,29 @@ pub enum FilterError {
     #[error("a subscription under an attribute restriction must ask for notifications in the simplified (keyValues) format")]
     NotificationFormatRefused,
 
+    /// A subscription names the context its notifications are written under.
+    ///
+    /// The broker writes a notification under the subscription's `jsonldContext` (NGSI-LD clause
+    /// 5.2.12) and never shows it to Libra. That context can give a hidden attribute any name, the
+    /// name of an allowed one included, so no projection written under the request's own context
+    /// holds in it.
+    #[error("a subscription under an attribute restriction may not name a jsonldContext for its notifications")]
+    NotificationContextRefused,
+
+    /// An attribute the policy hides has no name a notification's `omit` can be relied on to remove.
+    ///
+    /// The projection language (NGSI-LD clause 4.21) writes an attribute as an `AttrName` and nothing
+    /// else, so a broker may ignore an IRI there, and nothing filters a notification after it.
+    ///
+    /// The attribute is not named: it is the policy's, not something the caller wrote.
+    #[error("the request context has no short name for an attribute this policy hides, so notifications could not leave it out")]
+    UnnamedInNotification,
+
+    /// The request's context has more names for an attribute the policy hides than a notification's
+    /// `omit` is written with.
+    #[error("the request context has too many names for an attribute this policy hides")]
+    TooManyNames,
+
     /// The request deletes or replaces whole entities, which takes every attribute with it,
     /// including the ones the restriction hides from the caller.
     #[error("deleting or replacing a whole entity is not allowed under an attribute restriction")]
@@ -175,11 +198,14 @@ impl FilterError {
             | Self::ContextSourceSubscriptionDenied
             | Self::SubscriptionsRefused
             | Self::NotificationFormatRefused
+            | Self::NotificationContextRefused
             | Self::WholeEntityRefused
             | Self::RegistrationDenied
             | Self::LinkedEntity(LinkedEntityError::Refused(_)) => Problem::Forbidden(self.to_string()),
             Self::Unresolvable { .. }
             | Self::Inexpressible
+            | Self::UnnamedInNotification
+            | Self::TooManyNames
             | Self::MalformedFilter { .. }
             | Self::MalformedOrdering { .. }
             | Self::MalformedBody

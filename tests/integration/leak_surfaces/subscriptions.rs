@@ -9,6 +9,7 @@ use crate::{divergence, group, leak_surfaces::sink::NotificationSink};
 use libra_test_harness::{
     broker::{SEED_CONTEXT, create, unique_id},
     identity::token,
+    origin::{Origin, address},
     proxy::Proxy,
     proxy_settings::ProxySettings,
     stack::{BrokerKind, Endpoints},
@@ -36,13 +37,12 @@ fn a_restricted_caller_cannot_subscribe_past_an_attribute_restriction() {
     if stack.kind == BrokerKind::OrionLd {
         // Libra narrows the notification with `notification.omit`, which Orion-LD refuses, so no
         // subscription is created and nothing is notified.
-        stack.unsupported("refuses `notification.omit` and `notification.pick` (400)");
+        stack.unsupported(NO_PROJECTION);
         assert_eq!(sub_response.status(), StatusCode::BAD_REQUEST);
         return;
     }
     if stack.kind == BrokerKind::Stellio {
-        // The omitted attribute reaches the subscriber, so this test fails against Stellio.
-        stack.deviates("stores `notification.omit` but does not apply it");
+        stack.worked_around(OMITS_BY_TEXT);
     }
     assert!(
         sub_response.status().is_success(),
@@ -166,12 +166,199 @@ fn a_restricted_caller_cannot_subscribe_under_another_name_for_a_member() {
     assert!(notification.is_none(), "a refused subscription must not notify: {notification:?}");
 }
 
+/// The name a notification carries an attribute under follows the context the entity was written
+/// with, the context the subscription was made with, and the terms that context has for it. Stellio
+/// takes `notification.omit` as text to compare with that name: `location` comes out as
+/// `http://uri.etsi.org/ngsi-ld/location` when the entity was written with a context that spells it
+/// that way, as the Smart Data Models context does, and `name` as `ngsi-ld:default-context/name` for
+/// a subscriber who names release 1.0 of the core context. A hidden attribute stays hidden in all of
+/// them.
+#[test]
+fn a_hidden_attribute_is_left_out_of_a_notification_whatever_the_broker_calls_it() {
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr-names");
+    let restating = Origin::serving_brokers("application/ld+json", RESTATING_CONTEXT);
+    let restating_url = format!("{}/restating.jsonld", restating.url());
+    let aliasing = Origin::serving_brokers("application/ld+json", ALIASING_CONTEXT);
+    let aliasing_url = format!("{}/aliasing.jsonld", aliasing.url());
+
+    let policies = policies(&tenant, "omit", &["brand", "name", "description", "location"]);
+    let proxy = Proxy::start(&ProxySettings {
+        preloaded_contexts: vec![
+            (address(&restating_url), RESTATING_CONTEXT.to_owned()),
+            (address(&aliasing_url), ALIASING_CONTEXT.to_owned()),
+        ],
+        ..ProxySettings::new(&stack, &policies)
+    });
+
+    // Every subscription is made before any entity is written, and each has a type and an endpoint
+    // of its own, so the cases wait for their notifications together.
+    let mut expected = Vec::new();
+    for subscribed_with in [SEED_CONTEXT, RELEASE_1_0, &restating_url, &aliasing_url] {
+        for written_with in [SEED_CONTEXT, &restating_url] {
+            let sink = NotificationSink::start();
+            let entity_type = format!("Vehicle{}", expected.len());
+            let mut asked = subscription(&entity_type, &sink.endpoint_uri());
+            asked["@context"] = json!([subscribed_with]);
+            asked["notification"]["format"] = json!("simplified");
+            let response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+            if stack.kind == BrokerKind::OrionLd {
+                stack.unsupported(NO_PROJECTION);
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+                return;
+            }
+            assert_eq!(response.status(), StatusCode::CREATED, "subscribed with {subscribed_with}");
+            expected.push((subscribed_with, written_with, entity_type, sink));
+        }
+    }
+    if stack.kind == BrokerKind::Stellio {
+        stack.worked_around(OMITS_BY_TEXT);
+    }
+
+    for (_, written_with, entity_type, _) in &expected {
+        create(
+            &stack,
+            Some(&tenant),
+            &json!({
+                "@context": [written_with],
+                "id": unique_id(entity_type),
+                "type": entity_type,
+                "speed": { "type": "Property", "value": 75 },
+                "brand": { "type": "Property", "value": "withheld brand" },
+                "name": { "type": "Property", "value": "withheld name" },
+                "description": { "type": "Property", "value": "withheld description" },
+                "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [14.5058, 46.0569] } }
+            }),
+        );
+    }
+
+    for (subscribed_with, written_with, _, sink) in &expected {
+        let delivered = sink
+            .wait_for_notification(Duration::from_secs(5))
+            .unwrap_or_else(|| panic!("subscribed with {subscribed_with}, written with {written_with}: nothing was notified"))
+            .to_string();
+
+        assert!(delivered.contains("75"), "`speed` is allowed: {delivered}");
+        assert!(
+            !delivered.contains("withheld") && !delivered.contains("14.505"),
+            "subscribed with {subscribed_with}, written with {written_with}: a hidden attribute was notified: {delivered}"
+        );
+    }
+}
+
+/// A broker writes a notification under the subscription's `jsonldContext`, which it fetches itself
+/// and Libra never reads. That context can call the hidden `brand` anything, `speed` included, so
+/// neither an `omit` nor a `pick` holds in it. Such a subscription is refused and nothing is notified.
+#[test]
+fn a_restricted_caller_cannot_have_notifications_written_under_another_context() {
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr-context");
+    let renaming = Origin::serving_brokers("application/ld+json", RENAMING_CONTEXT);
+
+    let mut sinks = Vec::new();
+    for (action, attribute) in [("omit", "brand"), ("pick", "speed")] {
+        let proxy = Proxy::start(&ProxySettings::new(&stack, &policies(&tenant, action, &[attribute])));
+        let sink = NotificationSink::start();
+        let mut asked = subscription("Vehicle", &sink.endpoint_uri());
+        asked["notification"]["format"] = json!("simplified");
+        asked["jsonldContext"] = json!(format!("{}/renaming.jsonld", renaming.url()));
+
+        let response = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{action}");
+        sinks.push(sink);
+    }
+
+    create(
+        &stack,
+        Some(&tenant),
+        &json!({
+            "@context": SEED_CONTEXT,
+            "id": unique_id("Vehicle"),
+            "type": "Vehicle",
+            "brand": { "type": "Property", "value": "withheld brand" },
+            "speed": { "type": "Property", "value": 75 }
+        }),
+    );
+    for sink in sinks {
+        let notification = sink.wait_for_notification(Duration::from_secs(2));
+        assert!(notification.is_none(), "a refused subscription must not notify: {notification:?}");
+    }
+}
+
+/// The projection language names an attribute by a short name only. A hidden attribute the caller's
+/// context has none for could reach the endpoint through a broker that ignores the IRI, so the
+/// subscription is refused, and accepted once the caller sends a context that names it.
+#[test]
+fn a_subscription_is_refused_while_its_context_has_no_name_for_a_hidden_attribute() {
+    let stack = require_stack!(group::SUBSCRIPTIONS);
+    let tenant = stack.own_tenant("sub-attr-unnamed");
+    let sink = NotificationSink::start();
+    let naming_url = "https://context.test/naming.jsonld";
+    let naming = r#"{"@context": {"secret": "https://example.test/secret"}}"#;
+
+    let proxy = Proxy::start(&ProxySettings {
+        preloaded_contexts: vec![(address(naming_url), naming.to_owned())],
+        ..ProxySettings::new(&stack, &policies(&tenant, "omit", &["https://example.test/secret"]))
+    });
+    let mut asked = subscription("Vehicle", &sink.endpoint_uri());
+    asked["notification"]["format"] = json!("simplified");
+
+    let unnamed = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+    assert_eq!(unnamed.status(), StatusCode::BAD_REQUEST);
+    let refusal = unnamed.text().unwrap_or_default();
+    assert!(refusal.contains("no short name"), "Libra refuses it, not the broker: {refusal}");
+    assert!(!refusal.contains("example.test"), "the refusal must not name the attribute: {refusal}");
+
+    asked["@context"] = json!([naming_url]);
+    let named = post_subscription(&proxy, &tenant, &token("writer"), &asked);
+    let answer = named.text().unwrap_or_default();
+    assert!(
+        !answer.contains("no short name"),
+        "Libra forwards it, whatever the broker makes of the context: {answer}"
+    );
+}
+
+/// Why Orion-LD creates no subscription that Libra narrowed.
+const NO_PROJECTION: &str = "refuses `notification.omit` and `notification.pick` (400)";
+
+/// What Stellio makes of `notification.omit`.
+const OMITS_BY_TEXT: &str = "compares `notification.omit` with the names of the notification as text, so an IRI there removes nothing";
+
+/// Release 1.0 of the core context, which Libra, Scorpio and Andromeda read as their own.
+const RELEASE_1_0: &str = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld";
+
+/// What the Smart Data Models context does to the core terms: it restates them as release 1.0 had
+/// them, and spells `location` over `http`. Stellio takes it as holding the core context already and
+/// appends none.
+const RESTATING_CONTEXT: &str = r#"{"@context":[
+    "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context.jsonld",
+    {"location": "http://uri.etsi.org/ngsi-ld/location", "name": "https://uri.etsi.org/ngsi-ld/default-context/name"}
+]}"#;
+
+/// Two terms for `brand`. JSON-LD compaction gives an attribute the second, which is typed `@id`.
+const ALIASING_CONTEXT: &str = r#"{"@context":{
+    "make": "https://uri.etsi.org/ngsi-ld/default-context/brand",
+    "zzz": {"@id": "https://uri.etsi.org/ngsi-ld/default-context/brand", "@type": "@id"}
+}}"#;
+
+/// Calls `brand` by the name of an attribute the caller may read.
+const RENAMING_CONTEXT: &str = r#"{"@context":[
+    {"speed": "https://uri.etsi.org/ngsi-ld/default-context/brand", "velocity": "https://uri.etsi.org/ngsi-ld/default-context/speed"},
+    "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"
+]}"#;
+
 /// The writer may read and write in `tenant`, everything but `brand`.
 fn omit_brand_policies(tenant: &str) -> String {
+    policies(tenant, "omit", &["brand"])
+}
+
+/// The writer may read and write in `tenant`, under one attribute restriction.
+fn policies(tenant: &str, action: &str, attributes: &[&str]) -> String {
     format!(
         r#"
 [[policy]]
-id = "write-omit-brand"
+id = "write-under-an-attribute-restriction"
 priority = 100
 
 [policy.condition]
@@ -184,8 +371,8 @@ operations = ["read", "write"]
 effect = "allow"
 
 [policy.access.attribute]
-action = "omit"
-attributes = ["brand"]
+action = "{action}"
+attributes = {attributes:?}
 "#
     )
 }

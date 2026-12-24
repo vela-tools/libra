@@ -14,6 +14,23 @@
 //! into `notification.omit`. The deprecated `attributes` member is a synonym for `pick` and is
 //! treated as one.
 //!
+//! Nothing filters a notification after the broker, so every name written into `notification.omit`
+//! has to hold there. Brokers read it in two ways. Scorpio 6.0.1 and Andromeda 1.1.1 expand each name
+//! and compare IRIs. Stellio 2.40.0 compares the text with the names of the notification it has just
+//! compacted, so `https://uri.etsi.org/ngsi-ld/default-context/brand` removes nothing from an entity
+//! that carries `brand`. Which name it compacts an attribute to is not Libra's to choose: it follows
+//! the term's definition, and the core context only where Stellio applies it. A hidden attribute is
+//! therefore omitted under every name the request's context has for it. One of them has to be an
+//! `AttrName`, the only thing clause 4.21 lets a projection name; an attribute without one cannot be
+//! left out of a notification by a broker that keeps to the grammar, and the subscription is refused.
+//!
+//! Those names are the request context's. A subscription can name another context for its
+//! notifications in `jsonldContext` (clause 5.2.12), which Stellio and Scorpio fetch from any
+//! address. Stellio compacts under it, and Scorpio reads the projection under it, where an omitted
+//! name can mean another attribute. A caller could so have a hidden attribute delivered under a name
+//! nobody omitted, or under the name of an allowed one. A subscription that names one is refused,
+//! under a pick restriction as well.
+//!
 //! The projection reaches only the entity's own attributes: clause 4.21 can name an attribute or a
 //! linked entity's attribute, never a sub-attribute. In the normalized and concise representations a
 //! notification therefore still carries every sub-attribute of an attribute it keeps, such as a
@@ -40,9 +57,22 @@ use crate::{
     request::{allows, restricted_names, terms_in},
 };
 use jstrict::{Value, object::Object};
-use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
+use libra_jsonld_context::core_context::EARLIER_MEANINGS;
+use libra_jsonld_term_expansion::{
+    name::{ExpandedIri, Term},
+    resolved::ResolvedContext,
+};
+use libra_ngsi_ld_query::projection::is_attribute_name;
 use libra_ngsi_ld_representation::representation::Representation;
 use libra_policy_model::attribute::{AttributeAction, CompiledAttributeRestriction};
+use std::collections::BTreeSet;
+
+/// The most names one hidden attribute is omitted under.
+///
+/// A published context has a handful for one IRI. Each prefix a caller's context defines makes one
+/// more for every hidden attribute, so without a limit a small request could grow into a very large
+/// one on its way to the broker.
+const MAX_OMITTED_NAMES: usize = 64;
 
 /// Narrows a subscription body to what the caller's attribute restriction allows.
 ///
@@ -55,7 +85,9 @@ use libra_policy_model::attribute::{AttributeAction, CompiledAttributeRestrictio
 /// Returns [`FilterError::AttributeDenied`] if a trigger names a forbidden attribute,
 /// [`FilterError::MalformedFilter`] if the `q` trigger does not parse,
 /// [`FilterError::NotificationFormatRefused`] if the notifications are not asked for in the
-/// simplified representation, [`FilterError::NothingAllowed`] if the notification would be left
+/// simplified representation, [`FilterError::NotificationContextRefused`] if the subscription names
+/// a context for them, [`FilterError::UnnamedInNotification`] or [`FilterError::TooManyNames`] if a
+/// hidden attribute has no name to omit it by or more than are written, [`FilterError::NothingAllowed`] if the notification would be left
 /// projecting nothing the restriction allows,
 /// [`FilterError::Unresolvable`] if a name has no meaning under the request's context, and
 /// [`FilterError::MalformedBody`] if the subscription is not one JSON object or names a member read
@@ -68,8 +100,19 @@ pub fn enforce(document: &mut Value, restriction: &CompiledAttributeRestriction,
         return Err(FilterError::MalformedBody);
     };
 
+    refuse_notification_context(subscription)?;
     refuse_forbidden_triggers(subscription, restriction, context)?;
     narrow_notification(subscription, restriction, context)
+}
+
+/// Refuses a subscription that names the context its notifications are written under.
+///
+/// `null` is absent to JSON-LD, and no broker reads a context out of it.
+fn refuse_notification_context(subscription: &Object) -> Result<(), FilterError> {
+    match member(subscription, "jsonldContext")? {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Boolean(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_)) => Err(FilterError::NotificationContextRefused),
+    }
 }
 
 /// Refuses a subscription that triggers on an attribute the restriction hides.
@@ -138,15 +181,13 @@ fn require_simplified(notification: &mut Object) -> Result<(), FilterError> {
 /// Under an omit restriction, adds the hidden attributes to `notification.omit` and drops any that a
 /// caller-supplied allowlist named.
 fn narrow_by_omission(notification: &mut Object, restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Result<(), FilterError> {
-    let mut omitted: Vec<String> = match member(notification, "omit")? {
+    let mut omitted: BTreeSet<String> = match member(notification, "omit")? {
         Some(omit) => terms_in(omit)?.iter().map(|term| term.as_str().to_owned()).collect(),
-        None => Vec::new(),
+        None => BTreeSet::new(),
     };
 
-    for name in restricted_names(restriction, context)? {
-        if !omitted.contains(&name) {
-            omitted.push(name);
-        }
+    for attribute in restriction.attributes() {
+        omitted.extend(omitted_names(attribute, context)?);
     }
     set_names(notification, "omit", omitted);
 
@@ -168,6 +209,40 @@ fn narrow_by_omission(notification: &mut Object, restriction: &CompiledAttribute
     }
 
     Ok(())
+}
+
+/// Every name a notification has to omit for `attribute` to stay out of it.
+///
+/// A core term that release 1.0 of the core context gave another IRI is omitted under that one too.
+/// Stellio stores `description` under it when an entity is written with a context that restates the
+/// term that way, as the Smart Data Models context does.
+fn omitted_names(attribute: &ExpandedIri, context: &ResolvedContext) -> Result<BTreeSet<String>, FilterError> {
+    let mut names = names_of(attribute, context)?;
+    if !names.iter().any(|name| is_attribute_name(name)) {
+        return Err(FilterError::UnnamedInNotification);
+    }
+
+    for (term, earlier) in EARLIER_MEANINGS {
+        if context.expand(&Term::new(term)).as_ref() == Some(attribute) {
+            names.extend(names_of(&ExpandedIri::new(earlier), context)?);
+        }
+    }
+
+    Ok(names)
+}
+
+/// The names the request's context has for an IRI, up to [`MAX_OMITTED_NAMES`] of them.
+fn names_of(iri: &ExpandedIri, context: &ResolvedContext) -> Result<BTreeSet<String>, FilterError> {
+    let mut names = BTreeSet::new();
+
+    for name in context.names(iri) {
+        names.insert(name.as_str().to_owned());
+        if names.len() > MAX_OMITTED_NAMES {
+            return Err(FilterError::TooManyNames);
+        }
+    }
+
+    Ok(names)
 }
 
 /// Under a pick restriction, sets `notification.pick` to the allowed set (intersected with whatever the
@@ -224,7 +299,7 @@ fn retain_allowed(list: &Value, restriction: &CompiledAttributeRestriction, cont
 ///
 /// Inserting replaces every member already called `key`, so the projection written is the only one
 /// the broker can read.
-fn set_names(notification: &mut Object, key: &str, names: Vec<String>) {
+fn set_names(notification: &mut Object, key: &str, names: impl IntoIterator<Item = String>) {
     notification.insert(key.into(), Value::Array(names.into_iter().map(Value::from).collect()));
 }
 
@@ -233,7 +308,6 @@ mod tests {
     use super::*;
     use crate::{fixtures::with_core, pointer::at};
     use jstrict::json;
-    use libra_jsonld_term_expansion::name::ExpandedIri;
     use pretty_assertions::assert_eq;
 
     /// The caller's definitions, then the core context, as every request's context is composed.
@@ -259,6 +333,31 @@ mod tests {
         CompiledAttributeRestriction::new(AttributeAction::Pick, terms.iter().map(|term| iri(term)).collect())
     }
 
+    /// Every name of the core term `location`.
+    const LOCATION: [&str; 4] = [
+        "http://uri.etsi.org/ngsi-ld/location",
+        "https://uri.etsi.org/ngsi-ld/location",
+        "location",
+        "ngsi-ld:location",
+    ];
+
+    /// A subscription this module accepts and narrows.
+    fn simplified() -> Value {
+        json!({
+            "type": "Subscription",
+            "entities": [{ "type": "Vehicle" }],
+            "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
+        })
+    }
+
+    /// The `notification.omit` forwarded for a subscription that asks for everything.
+    fn narrowed_omit(restriction: &CompiledAttributeRestriction, context: &ResolvedContext) -> Vec<String> {
+        let mut document = simplified();
+        enforce(&mut document, restriction, context).expect("it should narrow");
+
+        names(&document, "/notification/omit")
+    }
+
     fn names(document: &Value, pointer: &str) -> Vec<String> {
         at(document, pointer)
             .and_then(Value::as_array)
@@ -275,7 +374,122 @@ mod tests {
 
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
 
-        assert_eq!(names(&document, "/notification/omit"), vec!["location".to_owned()]);
+        assert_eq!(names(&document, "/notification/omit"), LOCATION);
+    }
+
+    #[test]
+    fn a_hidden_attribute_under_the_default_vocabulary_is_omitted_by_its_short_name() {
+        // Stellio compares the text with the names of the notification it compacted, where the IRI
+        // of `colour` never appears.
+        let omit = narrowed_omit(&omitting(&["colour"]), &context());
+
+        assert_eq!(
+            omit,
+            [
+                "colour",
+                "http://uri.etsi.org/ngsi-ld/default-context/colour",
+                "https://uri.etsi.org/ngsi-ld/default-context/colour",
+                "ngsi-ld:default-context/colour"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hidden_attribute_is_omitted_under_every_term_of_it() {
+        // For an attribute, a node object, JSON-LD compaction prefers the term typed `@id`.
+        let caller = with_core(
+            r#"{
+                "tint": "https://uri.etsi.org/ngsi-ld/default-context/colour",
+                "zzz": { "@id": "https://uri.etsi.org/ngsi-ld/default-context/colour", "@type": "@id" }
+            }"#,
+        );
+
+        let omit = narrowed_omit(&omitting(&["colour"]), &caller);
+
+        for name in ["colour", "tint", "zzz"] {
+            assert!(omit.contains(&name.to_owned()), "{name}: {omit:?}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_core_term_is_omitted_under_the_iri_release_1_0_gave_it_as_well() {
+        let omit = narrowed_omit(&omitting(&["description"]), &context());
+
+        assert_eq!(
+            omit,
+            [
+                "description",
+                "http://purl.org/dc/terms/description",
+                "http://uri.etsi.org/ngsi-ld/description",
+                "https://uri.etsi.org/ngsi-ld/description",
+                "ngsi-ld:description"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hidden_attribute_only_an_iri_can_name_is_refused() {
+        // The projection grammar has no way to write it, and a broker may ignore what it cannot
+        // read. A prefix does not help: a compact IRI is no `AttrName` either.
+        let secret = CompiledAttributeRestriction::new(AttributeAction::Omit, vec![ExpandedIri::new("https://example.test/secret")]);
+
+        for caller in ["{}", r#"{"ex": "https://example.test/"}"#, r#"{"se-cret": "https://example.test/secret"}"#] {
+            assert_eq!(
+                enforce(&mut simplified(), &secret, &with_core(caller)),
+                Err(FilterError::UnnamedInNotification),
+                "{caller}"
+            );
+        }
+
+        let named = narrowed_omit(&secret, &with_core(r#"{"secret": "https://example.test/secret"}"#));
+        assert_eq!(named, ["https://example.test/secret", "secret"]);
+    }
+
+    #[test]
+    fn a_context_with_more_names_for_a_hidden_attribute_than_are_written_is_refused() {
+        let aliases = |count: usize| {
+            let terms: Vec<String> = (0..count).map(|index| format!(r#""alias{index}": "https://example.test/secret""#)).collect();
+            with_core(&format!("{{{}}}", terms.join(",")))
+        };
+        let secret = CompiledAttributeRestriction::new(AttributeAction::Omit, vec![ExpandedIri::new("https://example.test/secret")]);
+
+        // The IRI itself is the last of the names.
+        assert_eq!(narrowed_omit(&secret, &aliases(MAX_OMITTED_NAMES - 1)).len(), MAX_OMITTED_NAMES);
+        assert_eq!(enforce(&mut simplified(), &secret, &aliases(MAX_OMITTED_NAMES)), Err(FilterError::TooManyNames));
+    }
+
+    #[test]
+    fn a_subscription_naming_a_context_for_its_notifications_is_refused() {
+        for named in [
+            json!("https://example.test/context.jsonld"),
+            json!(["https://example.test/context.jsonld"]),
+            json!({}),
+        ] {
+            for restriction in [omitting(&["location"]), picking(&["speed"])] {
+                let mut document = simplified();
+                document
+                    .as_object_mut()
+                    .expect("the subscription is an object")
+                    .insert("jsonldContext".into(), named.clone());
+
+                assert_eq!(
+                    enforce(&mut document, &restriction, &context()),
+                    Err(FilterError::NotificationContextRefused),
+                    "{named}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_null_notification_context_names_none() {
+        let mut document = simplified();
+        document
+            .as_object_mut()
+            .expect("the subscription is an object")
+            .insert("jsonldContext".into(), Value::Null);
+
+        assert_eq!(enforce(&mut document, &omitting(&["location"]), &context()), Ok(()));
     }
 
     #[test]
@@ -290,7 +504,7 @@ mod tests {
             "notification": { "format": "keyValues", "endpoint": { "uri": "http://sink.test" } }
         });
 
-        assert_eq!(enforce(&mut document, &restriction, &caller), Err(FilterError::Inexpressible));
+        assert_eq!(enforce(&mut document, &restriction, &caller), Err(FilterError::UnnamedInNotification));
     }
 
     #[test]
@@ -467,7 +681,7 @@ mod tests {
         enforce(&mut document, &omitting(&["location"]), &context()).expect("it should narrow");
 
         assert_eq!(at(&document, "/q").and_then(Value::as_str), Some("speed>40"));
-        assert_eq!(names(&document, "/notification/omit"), vec!["location".to_owned()]);
+        assert_eq!(names(&document, "/notification/omit"), LOCATION);
     }
 
     #[test]
@@ -476,6 +690,7 @@ mod tests {
             json!({ "type": "Subscription", "q": "speed>40", "q": "location!=null" }),
             json!({ "type": "Subscription", "watchedAttributes": ["speed"], "watchedAttributes": ["location"] }),
             json!({ "type": "Subscription", "notification": { "format": "keyValues", "pick": ["speed"], "pick": ["location"] } }),
+            json!({ "type": "Subscription", "jsonldContext": null, "jsonldContext": "https://example.test/context.jsonld" }),
             json!({ "type": "Subscription", "notification": {}, "notification": { "pick": ["location"] } }),
             json!({ "type": "Subscription", "notification": { "format": "keyValues", "format": "normalized" } }),
         ];

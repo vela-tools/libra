@@ -72,9 +72,18 @@ The same holds for a linked entity in a join answer. Its attributes are filtered
 
 A subscription's notifications go from the broker straight to the subscriber's endpoint. They never pass back through Libra, so no answer filter reaches them. The subscription is narrowed when it is created instead:
 
-- Under an `omit`, the hidden attributes are added to `notification.omit`, and a `notification.pick` keeps only the allowed names.
+- Under an `omit`, the hidden attributes are added to `notification.omit`, each under every name the request's context has for it, and a `notification.pick` keeps only the allowed names.
 - Under a `pick`, `notification.pick` is set to the allowed attributes, or to the allowed part of what the subscriber asked for.
 - A subscription that filters on a hidden attribute, in `q`, `watchedAttributes` or `geoQ`, is refused with `403`, as a query is.
+- A subscription that names a `jsonldContext` is refused with `403`.
+
+A hidden attribute is omitted under several names because brokers read `notification.omit` differently. Some expand each name and compare IRIs. Stellio compares the text with the names the attributes have in the notification, and those depend on the context the entity was written with as well as on the subscriber's. So Libra lists the short name, every other term the context defines for the attribute, and the IRI, in full and shortened by a prefix.
+
+At least one of the names has to be a short one: a letter followed by letters, digits or `_`. NGSI-LD's projection language can write nothing else, so a broker may ignore an IRI there. When the request's context gives a hidden attribute no short name, the subscription is refused with `400`. It is also refused with `400` when the context has more than 64 names for one. The subscriber can fix the first by sending a context that defines the attribute. If a policy hides an attribute of a data model, its subscribers have to send that data model's context.
+
+`jsonldContext` tells the broker to write the notifications under another context than the request's. The broker fetches that context itself, Libra never reads it, and it can give a hidden attribute any name, even the name of an allowed one. No projection holds against that, under an `omit` or a `pick`.
+
+A subscription keeps the projection it was created with. After a policy starts to hide another attribute, have the subscriptions of its callers deleted and created again.
 
 That projection reaches only the entity's own attributes. NGSI-LD gives it no way to name a sub-attribute, so a normalized or concise notification would still deliver a `location` inside `speed`. The simplified representation writes each attribute as its bare value, without sub-attributes. A subscription is therefore accepted only when its `notification.format` is `simplified` or `keyValues`. Any other format is refused with `403`, and so is a subscription that names none, because its notifications would be normalized. An accepted subscription is forwarded with `"format": "keyValues"`. That is the spelling every broker reads, and a broker that doesn't know `simplified` may store it and notify in the normalized representation.
 
@@ -105,7 +114,8 @@ attributes = ["location"]
 | `GET /entities?type=Vehicle&q=speed.location!=null` | `403`: the filter reads a hidden sub-attribute |
 | `POST /entityOperations/query` with a `geoQ` that names no `geoproperty` | `403`: the query is about the default, `location` |
 | `POST /subscriptions` naming no `notification.format` | `403`: a normalized notification would deliver the `location` inside `speed` |
-| `POST /subscriptions` with `"format": "simplified"` | forwarded with `"format": "keyValues"` and `location` added to `notification.omit` |
+| `POST /subscriptions` with `"format": "simplified"` | forwarded with `"format": "keyValues"` and every name of `location` added to `notification.omit` |
+| `POST /subscriptions` with `"format": "simplified"` and a `jsonldContext` | `403`: the notifications would be written under a context Libra has not read |
 | `POST /subscriptions` with `"format": "keyValues"` and `"ngsi-ld:format": "normalized"` | `400`: a broker reading the body as JSON-LD would take both formats |
 | `PATCH` with a `location` member | `403` |
 | `DELETE /entities?type=Vehicle&keep=speed` | `403`: a purge deletes what the caller cannot see |

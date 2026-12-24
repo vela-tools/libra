@@ -97,6 +97,20 @@ impl ExpandedIri {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Every IRI that is recorded as this one: itself, and for a core term its spelling over `http`.
+    ///
+    /// A broker keeps the spelling a context gave it, so what Libra compares as one IRI may be
+    /// stored under either.
+    pub(crate) fn spellings(&self) -> impl Iterator<Item = String> + use<> {
+        let over_http = self
+            .0
+            .strip_prefix(CORE_NAMESPACE.as_str())
+            .map(|core_term| format!("{}{core_term}", CORE_NAMESPACE_OVER_HTTP.as_str()));
+
+        // Cloned because the caller searches a context for the spellings while it keeps the IRI.
+        [Some(self.0.clone()), over_http].into_iter().flatten()
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +157,18 @@ mod tests {
 
         assert_eq!(over_http.as_str(), "https://uri.etsi.org/ngsi-ld/location");
         assert_eq!(over_http, ExpandedIri::new("https://uri.etsi.org/ngsi-ld/location"));
+    }
+
+    #[test]
+    fn a_core_iri_is_spelled_over_both_schemes_and_any_other_one_way() {
+        assert_eq!(
+            ExpandedIri::new("http://uri.etsi.org/ngsi-ld/location").spellings().collect::<Vec<_>>(),
+            ["https://uri.etsi.org/ngsi-ld/location", "http://uri.etsi.org/ngsi-ld/location"]
+        );
+        assert_eq!(
+            ExpandedIri::new("https://example.test/location").spellings().collect::<Vec<_>>(),
+            ["https://example.test/location"]
+        );
     }
 
     #[test]
