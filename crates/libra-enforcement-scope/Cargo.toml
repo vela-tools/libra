@@ -27,7 +27,7 @@ libra-response-json.workspace = true
 axum = "0.8.9"
 http = "1.6.0"
 jstrict = "0.16.2"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.45"
 url = "2.5.9"

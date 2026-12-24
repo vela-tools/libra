@@ -15,7 +15,7 @@ libra-json-body.workspace = true
 libra-ngsi-ld-entity-document.workspace = true
 libra-ngsi-ld-representation.workspace = true
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

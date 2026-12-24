@@ -3,8 +3,8 @@
   "@id": "https://github.com/vela-tools/libra/blob/main/.vex/libra.openvex.json",
   "author": "Libra",
   "timestamp": "2026-12-03T08:25:50Z",
-  "last_updated": "2026-12-22T08:02:33Z",
-  "version": 4,
+  "last_updated": "2026-12-24T10:30:33Z",
+  "version": 5,
   "statements": [
     {
       "vulnerability": {
@@ -109,6 +109,32 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "chrono 0.4.46 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists."
+    },
+    {
+      "vulnerability": {
+        "name": "RUSTSEC-2026-0706"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/libra?repository_url=ghcr.io/vela-tools/libra",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:docker/vela-tools/libra?repository_url=ghcr.io",
+          "subcomponents": [
+            {
+              "@id": "pkg:cargo/git2@0.20.4"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "git2 0.20.4 is unsound when a caller reads the data of a binary file in a diff that leaves the data out. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never makes a diff. It runs while Libra compiles and none of its code is in the binary."
     }
   ]
 }

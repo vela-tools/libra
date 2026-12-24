@@ -579,7 +579,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -686,7 +686,7 @@ dependencies = [
  "endonym-grammar",
  "ref-cast",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tinystr",
 ]
 
@@ -698,7 +698,7 @@ checksum = "cf33bd225e3af2b25939408f3836fd3b8774f841c33106871360d707db31fa99"
 dependencies = [
  "derive_more",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "winnow",
 ]
 
@@ -1289,7 +1289,7 @@ dependencies = [
  "pct",
  "serde",
  "simdutf8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1365,7 +1365,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "windows-link 0.100.0",
 ]
 
@@ -1447,7 +1447,7 @@ dependencies = [
  "jsonld-syntax",
  "jstrict",
  "rdfx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1465,7 +1465,7 @@ dependencies = [
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1505,7 +1505,7 @@ dependencies = [
  "rdfx",
  "ryu-js",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -1523,7 +1523,7 @@ dependencies = [
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1537,7 +1537,7 @@ dependencies = [
  "jstrict",
  "ld-core",
  "rdfx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "xsd-rs",
 ]
 
@@ -1557,7 +1557,7 @@ dependencies = [
  "rdfx",
  "smallvec",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1619,7 +1619,7 @@ dependencies = [
  "rdfx",
  "rpds",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "xsd-rs",
 ]
 
@@ -1633,7 +1633,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1731,7 +1731,7 @@ dependencies = [
  "libra-via-pseudonym",
  "serde",
  "serde-aux",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "url",
  "url-macro",
 ]
@@ -1750,7 +1750,7 @@ dependencies = [
  "libra-ngsi-ld-operation",
  "libra-ngsi-ld-query",
  "libra-response-json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1775,7 +1775,7 @@ dependencies = [
  "libra-policy-model",
  "libra-problem-details",
  "libra-response-json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tower",
  "tracing",
  "url",
@@ -1796,7 +1796,7 @@ dependencies = [
  "libra-tenant",
  "percent-encoding",
  "reqwest",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "url",
 ]
 
@@ -1805,7 +1805,7 @@ name = "libra-fetched-body"
 version = "1.0.0-beta.3"
 dependencies = [
  "reqwest",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1855,7 +1855,7 @@ version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
  "libra-policy-model",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1877,7 +1877,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -1894,7 +1894,7 @@ dependencies = [
  "libra-identity-jwks",
  "libra-policy-model",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -1904,7 +1904,7 @@ version = "1.0.0-beta.3"
 dependencies = [
  "axum",
  "jstrict",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1924,7 +1924,7 @@ dependencies = [
  "percent-encoding",
  "reqwest",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -1957,7 +1957,7 @@ dependencies = [
  "jstrict",
  "rdfx",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1978,7 +1978,7 @@ dependencies = [
  "libra-ngsi-ld-representation-layer",
  "libra-problem-details",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tower",
 ]
 
@@ -1990,7 +1990,7 @@ dependencies = [
  "libra-ngsi-ld-query",
  "libra-ngsi-ld-representation",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2001,7 +2001,7 @@ dependencies = [
  "http",
  "libra-jsonld-term-expansion",
  "percent-encoding",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2012,7 +2012,7 @@ dependencies = [
  "http",
  "libra-ngsi-ld-operation",
  "libra-problem-details",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tower",
 ]
 
@@ -2029,7 +2029,7 @@ dependencies = [
  "serde",
  "strum",
  "tempora",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2040,7 +2040,7 @@ dependencies = [
  "http",
  "libra-ngsi-ld-query",
  "libra-problem-details",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tower",
 ]
 
@@ -2051,7 +2051,7 @@ dependencies = [
  "jstrict",
  "libra-jsonld-term-expansion",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2059,7 +2059,7 @@ name = "libra-ngsi-ld-representation"
 version = "1.0.0-beta.3"
 dependencies = [
  "derive_more",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2100,7 +2100,7 @@ dependencies = [
  "serde",
  "strum",
  "tempora",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "toml",
  "ulid",
 ]
@@ -2114,7 +2114,7 @@ dependencies = [
  "libra-jsonld-context",
  "libra-jsonld-term-expansion",
  "libra-policy-model",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "toml",
  "tracing",
@@ -2128,7 +2128,7 @@ dependencies = [
  "hyper",
  "iri-rs",
  "problem_details",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tower",
  "tracing",
 ]
@@ -2143,7 +2143,7 @@ dependencies = [
  "libra-ngsi-ld-entity-document",
  "libra-ngsi-ld-representation",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2154,7 +2154,7 @@ dependencies = [
  "libra-config",
  "libra-policy-model",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2163,7 +2163,7 @@ version = "1.0.0-beta.3"
 dependencies = [
  "http",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2592,7 +2592,7 @@ dependencies = [
  "rustc-hash",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "web-time",
@@ -2615,7 +2615,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tinyvec",
  "tracing",
  "web-time",
@@ -2705,7 +2705,7 @@ dependencies = [
  "raw-btree",
  "replace_with",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -3116,7 +3116,7 @@ checksum = "0d585997b0ac10be3c5ee635f1bab02d512760d14b7c468801ac8a01d9ae5f1d"
 dependencies = [
  "num-bigint",
  "num-traits",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
 ]
 
@@ -3312,7 +3312,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4b329435c3f08287c109b35a2be639bb5502c82c5d38d5edea1d5e9ffd4c0c7"
 dependencies = [
  "itoa",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -3326,11 +3326,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.24",
 ]
 
 [[package]]
@@ -3346,9 +3346,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3690,9 +3690,9 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
@@ -4025,7 +4025,7 @@ dependencies = [
  "ordered-float 5.5.1",
  "pretty_dtoa",
  "static-regular-grammar",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

@@ -79,15 +79,16 @@ unsound = "all"
 # jsonld -> jsonld-serialization -> xsd-rs, and the advisory names no flaw in it. Exit condition:
 # upstream moving `xsd-rs` off it.
 #
-# The last two are "unsound" advisories against git2, which shadow-rs's build script uses to read
+# The last three are "unsound" advisories against git2, which shadow-rs's build script uses to read
 # the commit Libra is built from. The runtime dependency on shadow-rs leaves git2 out, so it does not
-# ship in the binary, and shadow-rs calls neither function the advisories name. Exit condition:
-# shadow-rs moving to git2 0.21.
+# ship in the binary, and shadow-rs calls none of the functions the advisories name. Exit condition:
+# shadow-rs moving to git2 0.21 for the first two and 0.22 for the last.
 ignore = [
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error 1.0.4 is unmaintained, which the advisory reports in place of a vulnerability. Only the procedural macro of static-regular-grammar 2.0.2 uses it, so it runs while Libra compiles and none of its code is in the binary." },
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.46 is unmaintained, which the advisory reports in place of a vulnerability. It is in the binary through xsd-rs 0.11.0, which the JSON-LD processor depends on, and no maintained release exists." },
     { id = "RUSTSEC-2026-0183", reason = "git2 0.20.4 is unsound when a caller lists the references of a remote. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never lists a remote. It runs while Libra compiles and none of its code is in the binary." },
     { id = "RUSTSEC-2026-0184", reason = "git2 0.20.4 is unsound when a caller reads the signature of a blame hunk built from a buffer. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never blames a file. It runs while Libra compiles and none of its code is in the binary." },
+    { id = "RUSTSEC-2026-0706", reason = "git2 0.20.4 is unsound when a caller reads the data of a binary file in a diff that leaves the data out. Only the build script of shadow-rs 2.0.0 uses it, to read the commit Libra is built from, and never makes a diff. It runs while Libra compiles and none of its code is in the binary." },
 ]
 
 [bans]

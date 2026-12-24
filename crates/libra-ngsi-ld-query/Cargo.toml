@@ -18,7 +18,7 @@ percent-encoding = "2.3.2"
 serde = { version = "1.0.230", features = ["derive"] }
 strum = { version = "0.28.0", features = ["derive"] }
 tempora = "0.1.0"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

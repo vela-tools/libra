@@ -18,7 +18,7 @@ hex = "0.4.3"
 http = "1.6.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde-aux = { version = "4.7.0", default-features = false }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 url = { version = "2.5.9", features = ["serde"] }
 url-macro = "0.2.6"
 
