@@ -47,7 +47,7 @@ impl Entity<'_> {
 /// Calls `visit` on every top-level entity of a response document.
 ///
 /// A query answers with an array of entities and a retrieval with one; under `GeoJSON` a
-/// `FeatureCollection` holds Features. `media_type` is what the broker actually answered with, and
+/// `FeatureCollection` holds Features. `media_type` is what the document is read as, and
 /// it alone decides whether an object is read as `GeoJSON`. Scalars are not entities: batch results
 /// and error documents land there and are passed over.
 ///

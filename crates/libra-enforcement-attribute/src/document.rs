@@ -126,9 +126,9 @@ impl Shape {
 /// named, or `location` when it named none. It is passed in rather than guessed because the
 /// document does not record which attribute its geometry came from.
 ///
-/// `media_type` is the type the broker actually answered with, which is what decides whether the
-/// document is an entity or a `GeoJSON` Feature. It is not guessed from the body: the two shapes
-/// are not distinguishable by shape.
+/// `media_type` is what the answer was settled to be read as, which decides whether the document is
+/// an entity or a `GeoJSON` Feature. It is not decided here: the two are not always distinguishable
+/// by shape.
 ///
 /// Returns how many members were removed, which is what the caller logs: a filter that silently
 /// removed nothing and a filter that was never applied look identical otherwise.

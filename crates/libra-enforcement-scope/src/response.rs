@@ -14,7 +14,7 @@ use jstrict::Value;
 use libra_enforcement_member::unfilterable::unfilterable_reason;
 use libra_ngsi_ld_entity_document::{entities::retain_entities, linked::judge_linked, unwalkable::Unwalkable};
 use libra_ngsi_ld_query::linked_entity::JoinMode;
-use libra_ngsi_ld_representation::accept::MediaType;
+use libra_ngsi_ld_representation::accept::{GeoJsonAnswer, MediaType};
 use libra_policy_model::scope::ScopePattern;
 use libra_response_json::{results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
@@ -22,15 +22,22 @@ use tracing::debug;
 /// Reduces the `scope` member of a successful answer to a read by identifier to the scopes `allowed`
 /// covers, and withholds every linked entity of a `join` answer that no allowed scope covers.
 ///
-/// The entity itself was judged by its pre-flight before the read was sent.
+/// The entity itself was judged by its pre-flight before the read was sent. `asked` says whether the
+/// request's answer may be `GeoJSON`.
 ///
 /// # Errors
 ///
 /// Returns [`ScopeError::ResponseUnfilterable`] when the success body is content-encoded, larger
-/// than `max_body_bytes`, not a JSON media type, not parsable as JSON, an answer whose entities
-/// cannot be walked, or a join answer whose linked entities cannot be.
-pub async fn filter_response(response: Response, allowed: &[ScopePattern], join: Option<JoinMode>, max_body_bytes: usize) -> Result<Response, ScopeError> {
-    rewrite(response, max_body_bytes, |document, media_type| {
+/// than `max_body_bytes`, not a JSON media type, not parsable as JSON, possibly mislabelled `GeoJSON`,
+/// an answer whose entities cannot be walked, or a join answer whose linked entities cannot be.
+pub async fn filter_response(
+    response: Response,
+    asked: GeoJsonAnswer,
+    allowed: &[ScopePattern],
+    join: Option<JoinMode>,
+    max_body_bytes: usize,
+) -> Result<Response, ScopeError> {
+    rewrite(response, asked, max_body_bytes, |document, media_type| {
         filter_document(document, allowed, media_type)?;
 
         judge_join(document, media_type, allowed, join)
@@ -57,6 +64,7 @@ pub async fn filter_response(response: Response, allowed: &[ScopePattern], join:
 /// than a list.
 pub async fn filter_query_response(
     mut response: Response,
+    asked: GeoJsonAnswer,
     allowed: &[ScopePattern],
     join: Option<JoinMode>,
     max_body_bytes: usize,
@@ -64,7 +72,7 @@ pub async fn filter_query_response(
     withhold_count(response.headers_mut());
     let mut results_withheld = 0;
 
-    let mut response = rewrite(response, max_body_bytes, |document, media_type| {
+    let mut response = rewrite(response, asked, max_body_bytes, |document, media_type| {
         results_withheld = retain_entities(document, media_type, |entity| judge_entity(entity, allowed))?;
         debug!(withheld = results_withheld, "withheld the entities outside the allowed scopes");
 

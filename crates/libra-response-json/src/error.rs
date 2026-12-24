@@ -24,6 +24,10 @@ pub enum UnreadableResponse {
     /// and objects past the limit, or repeats a member.
     #[strum(to_string = "the upstream response is not the JSON its content type claims")]
     Unparsable,
+    /// The request asked for `GeoJSON`, and the body is labelled as something else and cannot be
+    /// told to be one or the other.
+    #[strum(to_string = "the upstream response to a request for GeoJSON is not labelled as GeoJSON and cannot be read safely")]
+    Mislabelled,
 }
 
 impl UnreadableResponse {

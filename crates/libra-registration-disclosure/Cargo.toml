@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 libra-ngsi-ld-operation-layer.workspace = true
 libra-ngsi-ld-registration.workspace = true
+libra-ngsi-ld-representation.workspace = true
 libra-policy-engine.workspace = true
 libra-problem-details.workspace = true
 libra-response-json.workspace = true

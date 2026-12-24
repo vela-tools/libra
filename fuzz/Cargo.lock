@@ -2140,6 +2140,7 @@ dependencies = [
  "axum",
  "jstrict",
  "libra-json-body",
+ "libra-ngsi-ld-entity-document",
  "libra-ngsi-ld-representation",
  "strum",
  "thiserror 2.0.21",

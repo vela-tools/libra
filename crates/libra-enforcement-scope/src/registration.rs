@@ -24,6 +24,7 @@ use libra_ngsi_ld_operation::{
     resource::Resource,
 };
 use libra_ngsi_ld_registration::registration::{Visibility, for_each_registration};
+use libra_ngsi_ld_representation::accept::GeoJsonAnswer;
 use libra_policy_model::{
     member_on_write::MemberOnWrite,
     scope::{ScopePattern, ScopeRestriction},
@@ -103,7 +104,7 @@ pub async fn filter_response(mut response: Response, resource: &Resource, allowe
     withhold_count(response.headers_mut());
     let mut results_withheld = 0;
 
-    let mut response = rewrite(response, max_body_bytes, |document, _media_type| {
+    let mut response = rewrite(response, GeoJsonAnswer::Unasked, max_body_bytes, |document, _media_type| {
         results_withheld = filter_document(document, allowed)?;
         Ok(())
     })

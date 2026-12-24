@@ -127,6 +127,52 @@ impl MediaType {
     }
 }
 
+/// Whether the answer to a request may be `GeoJSON`, as the request's `Accept` header says.
+///
+/// [`MediaType::negotiate`] names the one type Libra would answer with. Brokers rank the ranges of
+/// one header differently, and some ignore a quality altogether, so an answer can be `GeoJSON` that
+/// Libra would not have picked. This says how far that possibility goes, for reading an answer whose
+/// label does not say `GeoJSON`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GeoJsonAnswer {
+    /// Nothing in the header asks for `GeoJSON`.
+    Unasked,
+    /// The header names `GeoJSON`, or nothing Libra can negotiate, without preferring `GeoJSON` to
+    /// both other types. A broker may answer with it or with plain JSON.
+    Possible,
+    /// The header prefers `GeoJSON` to both other types.
+    Expected,
+}
+
+impl GeoJsonAnswer {
+    /// Reads an `Accept` header.
+    ///
+    /// A tie is only [`GeoJsonAnswer::Possible`], whichever type is listed first: NGSI-LD clause
+    /// 6.3.4 ranks `GeoJSON` last among equals, and brokers do not all follow it.
+    #[must_use]
+    pub fn of(accept: Option<&str>) -> Self {
+        let Some(header) = accept else {
+            return Self::Unasked;
+        };
+
+        let ranges = parse_ranges(header);
+        let quality = |candidate| best_match(&ranges, candidate).map_or(0, |matched| matched.quality);
+        let over_json = quality(MediaType::GeoJson) > quality(MediaType::Json);
+
+        if over_json && quality(MediaType::GeoJson) > quality(MediaType::JsonLd) {
+            return Self::Expected;
+        }
+
+        // Looked for in the text, not among the ranges: a range dropped for its quality, or refused
+        // by a quality of zero, still names the type to a broker that reads it otherwise.
+        if over_json || header.to_ascii_lowercase().contains("geo+json") || MediaType::negotiate(accept).is_err() {
+            return Self::Possible;
+        }
+
+        Self::Unasked
+    }
+}
+
 /// The media type without its parameters.
 ///
 /// Split at `;`, trimmed, and left for a case-insensitive comparison, the same normalisation
@@ -436,6 +482,54 @@ mod tests {
         assert_eq!(parse_quality("-0.5"), None);
         assert_eq!(parse_quality(""), None);
         assert_eq!(parse_quality("high"), None);
+    }
+
+    #[test]
+    fn geojson_is_expected_only_when_it_is_preferred_to_both_other_types() {
+        for accept in [
+            "application/geo+json",
+            "Application/Geo+Json; charset=utf-8",
+            "application/geo+json;q=0.1",
+            "application/geo+json, application/json;q=0.5",
+            "application/*;q=0.1, application/geo+json;q=0.9",
+            "application/json;q=0, application/ld+json;q=0, */*",
+        ] {
+            assert_eq!(GeoJsonAnswer::of(Some(accept)), GeoJsonAnswer::Expected, "{accept}");
+        }
+    }
+
+    #[test]
+    fn geojson_is_possible_when_a_broker_could_pick_it_and_libra_would_not() {
+        for accept in [
+            "application/geo+json, application/json",
+            "application/json, application/geo+json",
+            "application/geo+json, application/ld+json",
+            "application/geo+json;q=0.1, application/json",
+            "*/*, application/geo+json",
+            "application/geo+json;q=0",
+            "application/geo+json;q=0, application/json",
+            "application/geo+json;q=high, application/json",
+            "application/json;q=0.5, */*",
+            "application/*+json",
+            "text/csv",
+        ] {
+            assert_eq!(GeoJsonAnswer::of(Some(accept)), GeoJsonAnswer::Possible, "{accept}");
+        }
+    }
+
+    #[test]
+    fn geojson_is_unasked_when_nothing_in_the_header_prefers_or_names_it() {
+        for accept in [
+            None,
+            Some(""),
+            Some("*/*"),
+            Some("application/*"),
+            Some("application/json"),
+            Some("application/ld+json"),
+            Some("application/ld+json, */*;q=0.1"),
+        ] {
+            assert_eq!(GeoJsonAnswer::of(accept), GeoJsonAnswer::Unasked, "{accept:?}");
+        }
     }
 
     #[test]

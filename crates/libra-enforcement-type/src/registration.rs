@@ -23,6 +23,7 @@ use libra_ngsi_ld_registration::{
     error::Unreadable,
     registration::{Visibility, carries_information, for_each_registration},
 };
+use libra_ngsi_ld_representation::accept::GeoJsonAnswer;
 use libra_policy_model::entity_type::CompiledTypeRestriction;
 use libra_response_json::{error::RewriteError, results_count::withhold_count, rewrite::rewrite, withheld::WithheldResults};
 use tracing::debug;
@@ -158,7 +159,7 @@ pub async fn filter_response(
     withhold_count(response.headers_mut());
     let mut results_withheld = 0;
 
-    let mut response = rewrite(response, max_body_bytes, |document, _media_type| {
+    let mut response = rewrite(response, GeoJsonAnswer::Unasked, max_body_bytes, |document, _media_type| {
         results_withheld = filter_document(document, restriction, context)?;
         Ok(())
     })

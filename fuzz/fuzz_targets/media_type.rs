@@ -8,7 +8,7 @@
 use libfuzzer_sys::fuzz_target;
 use libra_jsonld_context::channel::is_ld_json;
 use libra_ngsi_ld_representation::{
-    accept::MediaType,
+    accept::{GeoJsonAnswer, MediaType},
     selection::{RepresentationSelection, ResponseRepresentation},
 };
 
@@ -17,6 +17,7 @@ fuzz_target!(|text: &str| {
     let (accept, content_type, options, format) = (lines.next(), lines.next(), lines.next(), lines.next());
 
     let _ = MediaType::negotiate(accept);
+    let _ = GeoJsonAnswer::of(accept);
     let _ = MediaType::from_content_type(content_type);
     let _ = is_ld_json(content_type);
     let _ = RepresentationSelection::parse(options, format);

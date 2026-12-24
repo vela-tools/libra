@@ -12,6 +12,7 @@ publish.workspace = true
 axum = "0.8.9"
 jstrict = "0.16.2"
 libra-json-body.workspace = true
+libra-ngsi-ld-entity-document.workspace = true
 libra-ngsi-ld-representation.workspace = true
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"

@@ -26,7 +26,11 @@ use jstrict::Value;
 use libra_ngsi_ld_entity_document::{entities::for_each_entity, unwalkable::Unwalkable};
 use libra_ngsi_ld_query::parameter_name::ParameterName;
 use libra_ngsi_ld_query_layer::parsed::{parameters, replace_query};
-use libra_ngsi_ld_representation::{accept::MediaType, representation::TemporalRepresentation, selection::ResponseRepresentation};
+use libra_ngsi_ld_representation::{
+    accept::{GeoJsonAnswer, MediaType},
+    representation::TemporalRepresentation,
+    selection::ResponseRepresentation,
+};
 use libra_ngsi_ld_representation_layer::RequestRepresentation;
 use libra_response_json::rewrite::rewrite;
 use tracing::debug;
@@ -86,10 +90,12 @@ fn lists_instances(representation: ResponseRepresentation) -> bool {
 /// # Errors
 ///
 /// Returns [`TimeError::Unfilterable`] when the body cannot be read or nests too deeply.
-pub(crate) async fn filter_response(response: Response, plan: TemporalAnswer, max_body_bytes: usize) -> Result<Response, TimeError> {
-    rewrite(response, max_body_bytes, |document, media_type| filter_document(document, media_type, plan))
-        .await
-        .map_err(TimeError::from)
+pub(crate) async fn filter_response(response: Response, asked: GeoJsonAnswer, plan: TemporalAnswer, max_body_bytes: usize) -> Result<Response, TimeError> {
+    rewrite(response, asked, max_body_bytes, |document, media_type| {
+        filter_document(document, media_type, plan)
+    })
+    .await
+    .map_err(TimeError::from)
 }
 
 /// Filters one temporal answer, or says why it cannot be.

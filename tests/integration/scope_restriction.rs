@@ -86,6 +86,35 @@ fn an_entity_inside_the_allowed_scope_is_readable() {
 }
 
 #[test]
+fn a_geojson_read_names_no_scope_outside_the_allowed_ones() {
+    let stack = require_stack!(group::SCOPE_RESTRICTION);
+    let id = seed_typed(&stack, "Garden", json!(["/Madrid/Gardens/Retiro", "/Barcelona/Port"]));
+    let proxy = Proxy::start(&ProxySettings::new(&stack, POLICIES));
+
+    for path in [format!("/ngsi-ld/v1/entities/{id}"), format!("/ngsi-ld/v1/entities?type=Garden&id={id}")] {
+        let response = proxy
+            .get(&path)
+            .header("NGSILD-Tenant", TENANT)
+            .header("Accept", "application/geo+json")
+            .bearer_auth(token("writer"))
+            .send()
+            .expect("the proxy should answer");
+        let status = response.status();
+        let answer = response.text().unwrap_or_default();
+
+        assert!(!answer.contains("Barcelona"), "{path}: {answer}");
+        if !divergence::keeps_no_scopes(&stack) {
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            assert!(answer.contains("/Madrid/Gardens/Retiro"), "{path}: {answer}");
+        }
+    }
+
+    if stack.kind == BrokerKind::Stellio {
+        stack.worked_around("labels a GeoJSON answer `application/json`");
+    }
+}
+
+#[test]
 fn an_entity_outside_the_allowed_scope_is_refused() {
     let stack = require_stack!(group::SCOPE_RESTRICTION);
     let id = seed_scoped(&stack, "/Barcelona/Port");

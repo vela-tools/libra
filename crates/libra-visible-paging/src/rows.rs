@@ -10,7 +10,7 @@ use libra_ngsi_ld_representation::accept::MediaType;
 
 /// The results of a list answer, as a list that can be taken from or replaced.
 ///
-/// `media_type` is what the answer is labelled with, and it alone decides whether an object is read
+/// `media_type` is what the answer is read as, and it alone decides whether an object is read
 /// as `GeoJSON`.
 ///
 /// # Errors

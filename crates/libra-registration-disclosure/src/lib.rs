@@ -21,6 +21,7 @@ use axum::{
 use http::{HeaderName, header::ACCEPT_ENCODING};
 use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_registration::source_info::withhold_source_info;
+use libra_ngsi_ld_representation::accept::GeoJsonAnswer;
 use libra_policy_engine::registration_disclosure::{RegistrationDisclosure, WarningDisclosure};
 use libra_problem_details::problem::Problem;
 use libra_response_json::{error::RewriteError, rewrite::rewrite};
@@ -141,7 +142,7 @@ fn plan(request: &Request) -> Result<Plan, Problem> {
 
 /// Removes `contextSourceInfo` from every registration the answer holds.
 async fn withhold(response: Response, max_body_bytes: usize) -> Response {
-    let edited = rewrite(response, max_body_bytes, |document, _media_type| {
+    let edited = rewrite(response, GeoJsonAnswer::Unasked, max_body_bytes, |document, _media_type| {
         withhold_source_info(document);
         Ok::<(), Infallible>(())
     })

@@ -41,6 +41,7 @@ use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_query::entity_member::EntityMember;
 use libra_policy_engine::decision::Decision;
 use libra_policy_model::scope::ScopeRestriction;
+use libra_response_json::media_type::geojson_answer;
 use std::{
     convert::Infallible,
     future::Future,
@@ -206,13 +207,14 @@ where
     // A compressed body cannot be rewritten, so the broker is asked for an identity encoding.
     request.headers_mut().remove(ACCEPT_ENCODING);
 
+    let asked = geojson_answer(request.headers());
     let response = forward(inner, request).await;
 
     if EntityTarget::of(operation).answers_with_entities() {
-        return response::filter_query_response(response, &restriction.allowed, join, max_body_bytes).await;
+        return response::filter_query_response(response, asked, &restriction.allowed, join, max_body_bytes).await;
     }
 
-    response::filter_response(response, &restriction.allowed, join, max_body_bytes).await
+    response::filter_response(response, asked, &restriction.allowed, join, max_body_bytes).await
 }
 
 /// Whether the answer to an operation is judged entity by entity on the way back.

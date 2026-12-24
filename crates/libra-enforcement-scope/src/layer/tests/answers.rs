@@ -1,6 +1,7 @@
 //! Query answers judged entity by entity, as reads by identifier are.
 
 use crate::layer::tests::*;
+use axum::http::header::ACCEPT;
 use libra_response_json::withheld::WithheldResults;
 use pretty_assertions::assert_eq;
 
@@ -91,6 +92,23 @@ async fn a_geo_json_feature_collection_is_judged_per_feature() {
     assert_eq!(
         body_json(response).await,
         json!({ "type": "FeatureCollection", "features": [{ "type": "Feature", "properties": { "scope": "/Madrid/x" } }] })
+    );
+}
+
+#[tokio::test]
+async fn a_feature_collection_labelled_as_plain_json_is_judged_per_feature() {
+    let answer = json!({ "type": "FeatureCollection", "features": [
+        { "type": "Feature", "properties": { "scope": "/Berlin/x" }, "geometry": null },
+        { "type": "Feature", "properties": { "scope": ["/Madrid/x", "/Berlin/x"] }, "geometry": null }
+    ] });
+    let mut request = request(Method::GET, "/ngsi-ld/v1/entities", Some(allow_decision()), "");
+    request.headers_mut().insert(ACCEPT, HeaderValue::from_static("application/geo+json"));
+
+    let response = run_replying("http://127.0.0.1:1", request, &Seen::default(), Reply::json(&answer)).await;
+
+    assert_eq!(
+        body_json(response).await,
+        json!({ "type": "FeatureCollection", "features": [{ "type": "Feature", "properties": { "scope": ["/Madrid/x"] }, "geometry": null }] })
     );
 }
 

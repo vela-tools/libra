@@ -35,6 +35,7 @@ use libra_ngsi_ld_representation::representation::TemporalRepresentation;
 use libra_ngsi_ld_representation_layer::RequestRepresentation;
 use libra_policy_engine::decision::Decision;
 use libra_policy_model::{aggregation::AggregationRestriction, aggregation_grid::AggregationGrid, time::TimeRestriction};
+use libra_response_json::media_type::geojson_answer;
 use std::{
     convert::Infallible,
     future::Future,
@@ -132,12 +133,13 @@ where
     // and the body's bounds in different windows on a relative restriction.
     let (narrowed, plan) = narrow(request, &restriction, grid, Timestamp::now())?;
 
+    let asked = geojson_answer(narrowed.headers());
     let response = forward(inner, narrowed).await;
 
     match plan {
         ResponsePlan::Passthrough => Ok(response),
-        ResponsePlan::ValuesInWindow(plan) => values_in_window::filter_response(response, plan, max_body_bytes).await,
-        ResponsePlan::Temporal(plan) => temporal_answer::filter_response(response, plan, max_body_bytes).await,
+        ResponsePlan::ValuesInWindow(plan) => values_in_window::filter_response(response, asked, plan, max_body_bytes).await,
+        ResponsePlan::Temporal(plan) => temporal_answer::filter_response(response, asked, plan, max_body_bytes).await,
     }
 }
 
@@ -237,7 +239,11 @@ fn aggregates(parts: &Parts) -> bool {
 mod tests {
     use super::*;
     use axum::body::Body;
-    use http::{Method, StatusCode, header::CONTENT_TYPE};
+    use http::{
+        Method,
+        StatusCode,
+        header::{ACCEPT, CONTENT_TYPE, HeaderValue},
+    };
     use http_body_util::BodyExt;
     use jstrict::{Value, json};
     use libra_config::representation::RepresentationStrictness;
@@ -636,6 +642,30 @@ mod tests {
 
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
             assert_eq!(seen.uri(), "", "{uri}: the refused read is not forwarded");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_may_be_mislabelled_geojson_is_withheld() {
+        let answer = json!({
+            "id": "urn:v:1",
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": [1, 2] },
+            "properties": { "type": "Vehicle", "speed": { "type": "Property", "value": 1, "observedAt": hours_ago(48) } }
+        });
+
+        for (uri, restriction) in [
+            ("/ngsi-ld/v1/entities/urn:v:1", past_day_with(CurrentState::ValuesInWindow)),
+            ("/ngsi-ld/v1/temporal/entities/urn:v:1", past_day()),
+        ] {
+            let mut request = request(Method::GET, uri, String::new(), Some(RequestBody::Empty), Some(restriction));
+            request
+                .headers_mut()
+                .insert(ACCEPT, HeaderValue::from_static("application/json, application/geo+json;q=0.1"));
+
+            let response = serve(request, &Seen::answering(&answer)).await;
+
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{uri}");
         }
     }
 

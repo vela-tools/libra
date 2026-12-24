@@ -34,9 +34,13 @@ use libra_ngsi_ld_operation::{
 use libra_ngsi_ld_operation_layer::classified::operation;
 use libra_ngsi_ld_query::parameter_name::ParameterName;
 use libra_ngsi_ld_query_layer::parsed::{parameters, replace_query};
-use libra_ngsi_ld_representation::accept::MediaType;
+use libra_ngsi_ld_representation::accept::{GeoJsonAnswer, MediaType};
 use libra_policy_engine::decision::Decision;
-use libra_response_json::{results_count::withhold_count, withheld::WithheldResults};
+use libra_response_json::{
+    media_type::{geojson_answer, labelled, settle},
+    results_count::withhold_count,
+    withheld::WithheldResults,
+};
 use std::{
     convert::Infallible,
     future::Future,
@@ -146,6 +150,7 @@ where
     // memory. Every page carries it.
     let body = to_bytes(body, max_body_bytes).await.map_err(|_| PagingError::Unresolved)?;
 
+    let asked = geojson_answer(&parts.headers);
     let window = Window::of(page);
     let mut found = Found::default();
 
@@ -158,7 +163,7 @@ where
             return Ok(response);
         }
 
-        found.take(response, page, max_body_bytes).await?;
+        found.take(response, asked, page, max_body_bytes).await?;
     }
 
     debug!(
@@ -234,9 +239,9 @@ struct Found {
 
 impl Found {
     /// Reads one page of the window, as the layers below left it.
-    async fn take(&mut self, response: Response, page: Page, max_body_bytes: usize) -> Result<(), PagingError> {
+    async fn take(&mut self, response: Response, asked: GeoJsonAnswer, page: Page, max_body_bytes: usize) -> Result<(), PagingError> {
         let withheld = WithheldResults::of(response.extensions());
-        let (parts, mut document, media_type) = read_page(response, max_body_bytes).await?;
+        let (parts, mut document, media_type) = read_page(response, asked, max_body_bytes).await?;
         let results = results_mut(&mut document, media_type)?;
 
         let answered = results.len().saturating_add(withheld);
@@ -289,9 +294,9 @@ impl Found {
 }
 
 /// The parts and document of a successful page.
-async fn read_page(response: Response, max_body_bytes: usize) -> Result<(response::Parts, Value, MediaType), PagingError> {
+async fn read_page(response: Response, asked: GeoJsonAnswer, max_body_bytes: usize) -> Result<(response::Parts, Value, MediaType), PagingError> {
     let unpageable = |reason| PagingError::Unpageable { reason };
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
 
     if parts.headers.contains_key(CONTENT_ENCODING) {
         return Err(unpageable("it was compressed"));
@@ -300,9 +305,9 @@ async fn read_page(response: Response, max_body_bytes: usize) -> Result<(respons
     let bytes = to_bytes(body, max_body_bytes)
         .await
         .map_err(|_| unpageable("it was larger than the body limit"))?;
-    let media_type =
-        MediaType::from_content_type(parts.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok())).ok_or(unpageable("it was not JSON"))?;
+    labelled(&parts).map_err(|_| unpageable("it was not JSON"))?;
     let document = parse(&bytes).map_err(|_| unpageable("it could not be parsed"))?;
+    let media_type = settle(&mut parts, &document, asked).map_err(|_| unpageable("it may be GeoJSON labelled as something else"))?;
 
     Ok((parts, document, media_type))
 }

@@ -1,28 +1,35 @@
 //! The one read-edit-write of a JSON answer.
 
-use crate::error::{RewriteError, UnreadableResponse};
+use crate::{
+    error::{RewriteError, UnreadableResponse},
+    media_type::{labelled, settle},
+};
 use axum::{
     body::{Body, to_bytes},
     http::{
         HeaderMap,
         HeaderValue,
         StatusCode,
-        header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
+        header::{CONTENT_ENCODING, CONTENT_LENGTH},
         response::Parts,
     },
     response::Response,
 };
 use jstrict::Value;
 use libra_json_body::strict::{parse, print};
-use libra_ngsi_ld_representation::accept::MediaType;
+use libra_ngsi_ld_representation::accept::{GeoJsonAnswer, MediaType};
 
 /// Applies `edit` to the JSON document a successful response carries.
 ///
 /// A non-success response carries a problem description and an empty or `204` body carries
 /// nothing, so both pass through untouched. Otherwise the body is read up to `max_body_bytes`,
-/// parsed as the media type the broker labelled it with, not the one the caller asked for: a broker
-/// may answer `Accept: application/geo+json` with plain JSON, and the body is edited as what it is, then
-/// written back, and given a `Content-Length` that matches.
+/// parsed, edited, written back, and given a `Content-Length` that matches.
+///
+/// `edit` is given the media type the document is read as. That is the broker's label, except where
+/// `asked` says the answer may be `GeoJSON` and the label says otherwise: a broker may label
+/// `GeoJSON` as plain JSON, and [`settle`] then decides from the document. The label itself is
+/// passed on as the broker wrote it. An answer whose operation has no `GeoJSON` form is read with
+/// [`GeoJsonAnswer::Unasked`], whatever its request accepts.
 ///
 /// The parse is the strict one every body Libra reads goes through, and the print keeps member
 /// order and the lexical form of every number, so what the edit leaves alone reaches the caller as
@@ -31,14 +38,15 @@ use libra_ngsi_ld_representation::accept::MediaType;
 /// # Errors
 ///
 /// Returns [`RewriteError::Unreadable`] when the body is content-encoded, larger than
-/// `max_body_bytes`, not a JSON media type, or refused by the strict parse (not JSON, nested past
-/// its limit, or repeating a member), and [`RewriteError::Edit`] when `edit` refuses the document.
-pub async fn rewrite<F, E>(response: Response, max_body_bytes: usize, edit: F) -> Result<Response, RewriteError<E>>
+/// `max_body_bytes`, not a JSON media type, refused by the strict parse (not JSON, nested past its
+/// limit, or repeating a member), or possibly mislabelled `GeoJSON`, and [`RewriteError::Edit`] when
+/// `edit` refuses the document.
+pub async fn rewrite<F, E>(response: Response, asked: GeoJsonAnswer, max_body_bytes: usize, edit: F) -> Result<Response, RewriteError<E>>
 where
     F: FnOnce(&mut Value, MediaType) -> Result<(), E> + Send,
     E: Send,
 {
-    match read(response, max_body_bytes).await.map_err(RewriteError::Unreadable)? {
+    match read(response, asked, max_body_bytes).await.map_err(RewriteError::Unreadable)? {
         Answer::Passed(response) => Ok(response),
         Answer::Parsed(mut parsed) => {
             edit(&mut parsed.document, parsed.media_type).map_err(RewriteError::Edit)?;
@@ -79,7 +87,7 @@ impl Parsed {
         &mut self.document
     }
 
-    /// The media type the broker labelled the document with.
+    /// The media type the document is read as.
     #[must_use]
     pub const fn media_type(&self) -> MediaType {
         self.media_type
@@ -106,12 +114,12 @@ impl Parsed {
 /// # Errors
 ///
 /// As [`rewrite`], for a body that cannot be read.
-pub async fn read(response: Response, max_body_bytes: usize) -> Result<Answer, UnreadableResponse> {
+pub async fn read(response: Response, asked: GeoJsonAnswer, max_body_bytes: usize) -> Result<Answer, UnreadableResponse> {
     if !response.status().is_success() {
         return Ok(Answer::Passed(response));
     }
 
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
 
     if parts.headers.contains_key(CONTENT_ENCODING) {
         return Err(UnreadableResponse::ContentEncoded);
@@ -123,13 +131,12 @@ pub async fn read(response: Response, max_body_bytes: usize) -> Result<Answer, U
         return Ok(Answer::Passed(Response::from_parts(parts, Body::from(bytes))));
     }
 
-    let Some(media_type) = MediaType::from_content_type(parts.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok())) else {
-        return Err(UnreadableResponse::NotJson);
-    };
+    labelled(&parts)?;
 
     // A repeated member is refused rather than edited: the occurrence an edit removes may not be
     // the one the caller's parser keeps.
     let document = parse(&bytes).map_err(|_| UnreadableResponse::Unparsable)?;
+    let media_type = settle(&mut parts, &document, asked)?;
 
     Ok(Answer::Parsed(Parsed { parts, document, media_type }))
 }
@@ -194,7 +201,7 @@ mod tests {
             r#"{"id":"urn:a","secret":"hidden"}"#,
         );
 
-        let rewritten = rewrite(original, 1024, remove_secret()).await.unwrap();
+        let rewritten = rewrite(original, GeoJsonAnswer::Unasked, 1024, remove_secret()).await.unwrap();
 
         assert_eq!(rewritten.headers().get(CONTENT_LENGTH).unwrap(), "14");
         assert_eq!(body_of(rewritten).await, r#"{"id":"urn:a"}"#);
@@ -204,13 +211,45 @@ mod tests {
     async fn the_edit_is_given_the_media_type_the_broker_answered_with() {
         let original = response(StatusCode::OK, &[("content-type", "application/geo+json; charset=utf-8")], "{}");
 
-        let seen = rewrite(original, 1024, |_document: &mut Value, media_type| match media_type {
+        let seen = rewrite(original, GeoJsonAnswer::Unasked, 1024, |_document: &mut Value, media_type| match media_type {
             MediaType::GeoJson => Ok(()),
             MediaType::Json | MediaType::JsonLd => Err(media_type),
         })
         .await;
 
         assert!(seen.is_ok());
+    }
+
+    #[tokio::test]
+    async fn geojson_labelled_as_plain_json_is_edited_as_geojson_and_keeps_its_label() {
+        let body = r#"{"id":"urn:a","type":"Feature","geometry":null,"properties":{}}"#;
+        let original = response(StatusCode::OK, &[("content-type", "application/json")], body);
+
+        let rewritten = rewrite(original, GeoJsonAnswer::Expected, 1024, |_document: &mut Value, media_type| match media_type {
+            MediaType::GeoJson => Ok(()),
+            MediaType::Json | MediaType::JsonLd => Err(media_type),
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(rewritten.headers().get("content-type").unwrap(), "application/json");
+        assert_eq!(body_of(rewritten).await, body);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_may_be_mislabelled_geojson_is_unreadable() {
+        for (asked, body) in [
+            (GeoJsonAnswer::Expected, r#"{"id":"urn:a","type":"Vehicle"}"#),
+            (GeoJsonAnswer::Possible, r#"{"id":"urn:a","type":"Feature","geometry":null,"properties":{}}"#),
+        ] {
+            let original = response(StatusCode::OK, &[("content-type", "application/json")], body);
+
+            assert_eq!(
+                rewrite(original, asked, 1024, leave_alone()).await.err(),
+                Some(RewriteError::Unreadable(UnreadableResponse::Mislabelled)),
+                "{body}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -221,7 +260,7 @@ mod tests {
             r#"{"id":"urn:a","secret":"hidden"}"#,
         );
 
-        let Ok(Answer::Parsed(mut parsed)) = read(original, 1024).await else {
+        let Ok(Answer::Parsed(mut parsed)) = read(original, GeoJsonAnswer::Unasked, 1024).await else {
             panic!("a JSON answer should be read");
         };
         assert_eq!(parsed.media_type(), MediaType::JsonLd);
@@ -237,22 +276,25 @@ mod tests {
     #[tokio::test]
     async fn a_read_passes_an_error_answer_through_and_refuses_what_it_cannot_read() {
         let problem = response(StatusCode::NOT_FOUND, &[("content-type", "text/plain")], "not found");
-        let Ok(Answer::Passed(passed)) = read(problem, 1024).await else {
+        let Ok(Answer::Passed(passed)) = read(problem, GeoJsonAnswer::Unasked, 1024).await else {
             panic!("an error answer should pass through");
         };
         assert_eq!(body_of(passed).await, "not found");
 
         let html = response(StatusCode::OK, &[("content-type", "text/html")], "<html></html>");
-        assert_eq!(read(html, 1024).await.err(), Some(UnreadableResponse::NotJson));
+        assert_eq!(read(html, GeoJsonAnswer::Unasked, 1024).await.err(), Some(UnreadableResponse::NotJson));
     }
 
     #[tokio::test]
     async fn an_error_answer_and_an_empty_answer_pass_through_untouched() {
         let problem = response(StatusCode::NOT_FOUND, &[("content-type", "text/plain")], "not found");
-        assert_eq!(body_of(rewrite(problem, 1024, remove_secret()).await.unwrap()).await, "not found");
+        assert_eq!(
+            body_of(rewrite(problem, GeoJsonAnswer::Unasked, 1024, remove_secret()).await.unwrap()).await,
+            "not found"
+        );
 
         let empty = response(StatusCode::NO_CONTENT, &[], "");
-        assert_eq!(body_of(rewrite(empty, 1024, remove_secret()).await.unwrap()).await, "");
+        assert_eq!(body_of(rewrite(empty, GeoJsonAnswer::Unasked, 1024, remove_secret()).await.unwrap()).await, "");
     }
 
     #[tokio::test]
@@ -279,7 +321,7 @@ mod tests {
 
         for (original, expected) in cases {
             assert_eq!(
-                rewrite(original, 16, remove_secret()).await.err(),
+                rewrite(original, GeoJsonAnswer::Unasked, 16, remove_secret()).await.err(),
                 Some(RewriteError::Unreadable(expected)),
                 "{expected}"
             );
@@ -290,13 +332,9 @@ mod tests {
     async fn an_edit_that_refuses_the_document_is_reported_as_such() {
         let original = response(StatusCode::OK, &[("content-type", "application/json")], r#"{"id":"urn:a"}"#);
 
-        let refused = rewrite(
-            original,
-            1024,
-            |document: &mut Value, _media_type| {
-                if document == &json!({ "id": "urn:a" }) { Err("not an index") } else { Ok(()) }
-            },
-        )
+        let refused = rewrite(original, GeoJsonAnswer::Unasked, 1024, |document: &mut Value, _media_type| {
+            if document == &json!({ "id": "urn:a" }) { Err("not an index") } else { Ok(()) }
+        })
         .await;
 
         assert_eq!(refused.err(), Some(RewriteError::Edit("not an index")));
@@ -308,7 +346,7 @@ mod tests {
         let original = response(StatusCode::OK, &[("content-type", "application/json")], nested);
 
         assert_eq!(
-            rewrite(original, 1024, leave_alone()).await.err(),
+            rewrite(original, GeoJsonAnswer::Unasked, 1024, leave_alone()).await.err(),
             Some(RewriteError::Unreadable(UnreadableResponse::Unparsable))
         );
     }
@@ -322,7 +360,7 @@ mod tests {
         );
 
         assert_eq!(
-            rewrite(original, 1024, remove_secret()).await.err(),
+            rewrite(original, GeoJsonAnswer::Unasked, 1024, remove_secret()).await.err(),
             Some(RewriteError::Unreadable(UnreadableResponse::Unparsable))
         );
     }
@@ -332,6 +370,9 @@ mod tests {
         let text = r#"{"z":1.0,"a":1e400,"m":12345678901234567890123}"#;
         let original = response(StatusCode::OK, &[("content-type", "application/json")], text);
 
-        assert_eq!(body_of(rewrite(original, 1024, leave_alone()).await.unwrap()).await, text);
+        assert_eq!(
+            body_of(rewrite(original, GeoJsonAnswer::Unasked, 1024, leave_alone()).await.unwrap()).await,
+            text
+        );
     }
 }

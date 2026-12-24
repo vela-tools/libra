@@ -25,6 +25,7 @@ use libra_ngsi_ld_entity_document::{
 };
 use libra_ngsi_ld_operation::resource::Resource;
 use libra_ngsi_ld_query::linked_entity::JoinMode;
+use libra_ngsi_ld_representation::accept::GeoJsonAnswer;
 use libra_policy_model::entity_type::CompiledTypeRestriction;
 use libra_response_json::{
     results_count::withhold_count,
@@ -83,7 +84,7 @@ pub async fn filter_index_response(
         return Err(withheld_attribute(resource));
     }
 
-    let mut parsed = match read(response, max_body_bytes)
+    let mut parsed = match read(response, GeoJsonAnswer::Unasked, max_body_bytes)
         .await
         .map_err(|unreadable| TypeError::Unfilterable { reason: unreadable.reason() })?
     {
@@ -146,12 +147,13 @@ fn withheld_attribute(resource: &Resource) -> TypeError {
 /// be walked.
 pub async fn filter_join_response(
     response: Response,
+    asked: GeoJsonAnswer,
     restriction: &CompiledTypeRestriction,
     context: &ResolvedContext,
     mode: JoinMode,
     max_body_bytes: usize,
 ) -> Result<Response, TypeError> {
-    rewrite(response, max_body_bytes, |document, media_type| {
+    rewrite(response, asked, max_body_bytes, |document, media_type| {
         let withheld = judge_linked(document, media_type, mode, |entity| judge_entity(entity, restriction, context))?;
         debug!(withheld, "withheld the linked entities outside the allowed types");
 
@@ -177,6 +179,7 @@ pub async fn filter_join_response(
 /// or it is a single entity of a type outside the restriction rather than a list.
 pub async fn filter_query_response(
     mut response: Response,
+    asked: GeoJsonAnswer,
     restriction: &CompiledTypeRestriction,
     context: &ResolvedContext,
     join: Option<JoinMode>,
@@ -185,7 +188,7 @@ pub async fn filter_query_response(
     withhold_count(response.headers_mut());
     let mut results_withheld = 0;
 
-    let mut response = rewrite(response, max_body_bytes, |document, media_type| {
+    let mut response = rewrite(response, asked, max_body_bytes, |document, media_type| {
         results_withheld = retain_entities(document, media_type, |entity| judge_entity(entity, restriction, context))?;
         debug!(withheld = results_withheld, "withheld the entities outside the allowed types");
 

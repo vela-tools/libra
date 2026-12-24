@@ -25,10 +25,10 @@ use libra_ngsi_ld_entity_document::{
     linked::{Visibility, judge_linked},
     unwalkable::Unwalkable,
 };
-use libra_ngsi_ld_representation::accept::MediaType;
+use libra_ngsi_ld_representation::accept::{GeoJsonAnswer, MediaType};
 use libra_policy_engine::decision::Decision;
 use libra_policy_model::attribute::CompiledAttributeRestriction;
-use libra_response_json::{error::RewriteError, rewrite::rewrite};
+use libra_response_json::{error::RewriteError, media_type::geojson_answer, rewrite::rewrite};
 use std::{
     convert::Infallible,
     future::Future,
@@ -126,25 +126,33 @@ where
 
     let (request, plan) = narrow(request, &restriction, &context)?;
 
+    let asked = geojson_answer(request.headers());
     let response = inner.oneshot(request).await.unwrap_or_else(|error| match error {});
 
     match plan {
         // A write's response carries the identifiers it touched, not attribute values.
         ResponsePlan::Passthrough => Ok(response),
         ResponsePlan::Registration(resource) => registration::filter_response(response, &resource, &restriction, &context, max_body_bytes).await,
-        ResponsePlan::Document(plan) => filter_response(response, &restriction, &context, &plan, max_body_bytes).await,
+        ResponsePlan::Document(plan) => filter_response(response, asked, &restriction, &context, &plan, max_body_bytes).await,
     }
 }
 
 /// Removes from the response what the restriction does not allow.
 async fn filter_response(
     response: Response,
+    asked: GeoJsonAnswer,
     restriction: &CompiledAttributeRestriction,
     context: &ResolvedContext,
     plan: &DocumentPlan,
     max_body_bytes: usize,
 ) -> Result<Response, FilterError> {
-    rewrite(response, max_body_bytes, |document, media_type| {
+    // Only an entity has a GeoJSON form: the metadata index is JSON whatever its request accepts.
+    let asked = match plan {
+        DocumentPlan::Entity { .. } => asked,
+        DocumentPlan::MetadataIndex => GeoJsonAnswer::Unasked,
+    };
+
+    rewrite(response, asked, max_body_bytes, |document, media_type| {
         filter_document(document, media_type, restriction, context, plan)
     })
     .await
@@ -158,9 +166,8 @@ async fn filter_response(
 
 /// Removes from one answer document what the restriction does not allow, or says why it cannot.
 ///
-/// `media_type` is what the broker actually sent, not what the caller asked for: a broker is
-/// entitled to answer an `Accept: application/geo+json` with plain JSON, and filtering that answer
-/// as a Feature would edit members it does not have.
+/// `media_type` is what the answer was settled to be read as, from its label and its shape: filtering
+/// a plain entity as a Feature, or a Feature as a plain entity, would edit members it does not have.
 ///
 /// A Feature's `geometry` is kept only when `location` is allowed. A `geometryProperty` or a
 /// `geoproperty` the caller named was judged on the way in, so `location`, the default every broker
@@ -216,7 +223,7 @@ mod tests {
     use http::{
         Method,
         StatusCode,
-        header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE},
+        header::{ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue},
     };
     use http_body_util::BodyExt;
     use libra_config::representation::RepresentationStrictness;
@@ -477,7 +484,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_geojson_feature_is_still_filtered_in_both_places() {
-        // Driven by the `Content-Type` the broker sent rather than by the shape of the body. Under
+        // Driven by the `Content-Type` the broker sent, which names GeoJSON. Under
         // `application/geo+json` the hidden attribute is in `properties` and projected to `geometry`,
         // and both copies have to go.
         const FEATURE: &str = r#"{"type":"Feature","id":"urn:ngsi-ld:Vehicle:1","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"type":"Vehicle","speed":42,"location":"here"}}"#;
@@ -498,6 +505,75 @@ mod tests {
         assert!(!body.contains("geometry"), "the projected copy must go too: {body}");
         assert!(!body.contains("location"), "{body}");
         assert!(body.contains("speed"), "everything else survives: {body}");
+    }
+
+    /// The answer to a query accepting `accept`, under an omit of `location`, from a broker that
+    /// labels `answer` as plain JSON.
+    async fn labelled_plain(uri: &str, accept: &'static str, answer: &str) -> Response {
+        let mut request = request(Method::GET, uri, Some(decision(AttributeAction::Omit, &["location"])), "");
+        request.headers_mut().insert(ACCEPT, HeaderValue::from_static(accept));
+
+        run(request, upstream(&Seen::default(), "application/json", answer, false)).await
+    }
+
+    const MISLABELLED_FEATURE: &str = r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"type":"Vehicle","speed":42,"location":"here"}}"#;
+
+    #[tokio::test]
+    async fn geojson_labelled_as_plain_json_is_filtered_in_both_places() {
+        let collection = format!(r#"{{"type":"FeatureCollection","features":[{MISLABELLED_FEATURE},{MISLABELLED_FEATURE}]}}"#);
+
+        for (uri, answer) in [
+            ("/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:1", MISLABELLED_FEATURE),
+            ("/ngsi-ld/v1/entities?type=Vehicle", &collection),
+        ] {
+            let response = labelled_plain(uri, "application/geo+json", answer).await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            let body = body_of(response).await;
+
+            assert!(!body.contains("geometry") && !body.contains("location"), "{body}");
+            assert!(body.contains("speed"), "everything else survives: {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_may_be_mislabelled_geojson_is_withheld() {
+        for (uri, accept, answer) in [
+            // Neither the query nor the `Accept` settles a representation, and a broker may still pick this one.
+            ("/ngsi-ld/v1/entities?type=Vehicle", "application/geo+json;q=0", MISLABELLED_FEATURE),
+            (
+                "/ngsi-ld/v1/entities?type=Vehicle",
+                "application/geo+json, application/json",
+                MISLABELLED_FEATURE,
+            ),
+            // GeoJSON was asked for, and this is not GeoJSON.
+            ("/ngsi-ld/v1/entities?type=Vehicle", "application/geo+json", ENTITY),
+        ] {
+            assert_eq!(labelled_plain(uri, accept, answer).await.status(), StatusCode::BAD_GATEWAY, "{accept}");
+        }
+    }
+
+    #[tokio::test]
+    async fn options_that_settle_no_representation_do_not_hide_that_geojson_was_asked_for() {
+        let uri = "/ngsi-ld/v1/entities?type=Vehicle&options=keyValues,concise";
+        let body = body_of(labelled_plain(uri, "application/geo+json", MISLABELLED_FEATURE).await).await;
+
+        assert!(!body.contains("location") && !body.contains("geometry"), "{body}");
+        assert!(body.contains("speed"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_plain_answer_to_a_request_that_also_accepts_geojson_is_filtered_as_plain() {
+        let response = labelled_plain("/ngsi-ld/v1/entities?type=Vehicle", "application/geo+json, application/json", ENTITY).await;
+
+        assert_eq!(body_of(response).await, r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":42}"#);
+    }
+
+    #[tokio::test]
+    async fn a_metadata_index_has_no_geojson_form_to_mistake_it_for() {
+        let index = r#"{"id":"urn:ngsi-ld:AttributeList:1","type":"AttributeList","attributeList":["speed"]}"#;
+        let response = labelled_plain("/ngsi-ld/v1/attributes", "application/geo+json", index).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

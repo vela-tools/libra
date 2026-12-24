@@ -1,6 +1,9 @@
 use super::*;
 use crate::window::{ALLOWANCE, DEEPEST};
-use axum::http::{StatusCode, header::LINK};
+use axum::http::{
+    StatusCode,
+    header::{ACCEPT, LINK},
+};
 use http_body_util::BodyExt;
 use jstrict::json;
 use libra_jsonld_term_expansion::{name::Term, resolved::ResolvedContext};
@@ -85,6 +88,8 @@ fn request(method: &Method, uri: &str, restricted: Restricted) -> Request {
 enum Shape {
     Array,
     FeatureCollection,
+    /// A `FeatureCollection` labelled as plain JSON.
+    MislabelledFeatureCollection,
     /// An array that ignores `limit` and holds every result.
     Unlimited,
 }
@@ -161,14 +166,20 @@ impl Broker {
             .filter(|(_, visible)| *visible)
             .map(|(id, _)| match self.shape {
                 Shape::Array | Shape::Unlimited => json!({ "id": id.as_str(), "type": "Vehicle" }),
-                Shape::FeatureCollection => json!({ "id": id.as_str(), "type": "Feature", "properties": { "type": "Vehicle" }, "geometry": null }),
+                Shape::FeatureCollection | Shape::MislabelledFeatureCollection => {
+                    json!({ "id": id.as_str(), "type": "Feature", "properties": { "type": "Vehicle" }, "geometry": null })
+                }
             })
             .collect();
 
         let (content_type, document) = match self.shape {
             Shape::Array | Shape::Unlimited => ("application/json", Value::Array(Array::from(shown))),
-            Shape::FeatureCollection => (
-                "application/geo+json",
+            Shape::FeatureCollection | Shape::MislabelledFeatureCollection => (
+                if self.shape == Shape::FeatureCollection {
+                    "application/geo+json"
+                } else {
+                    "application/json"
+                },
                 json!({ "type": "FeatureCollection", "features": Value::Array(Array::from(shown)) }),
             ),
         };
@@ -428,6 +439,28 @@ async fn a_feature_collection_is_paged_by_its_features() {
         .map(|feature| feature.as_object().unwrap().get_unique("id").unwrap().unwrap().as_str().unwrap())
         .collect();
     assert_eq!(ids, ["urn:e:4", "urn:e:5"]);
+}
+
+#[tokio::test]
+async fn a_feature_collection_labelled_as_plain_json_is_paged_only_when_geojson_was_asked_for() {
+    for (accept, status) in [
+        ("application/geo+json", StatusCode::OK),
+        ("application/geo+json, application/json", StatusCode::BAD_GATEWAY),
+        ("application/json", StatusCode::BAD_GATEWAY),
+    ] {
+        let broker = Broker::numbered(10, |index| index < 3).shaped(Shape::MislabelledFeatureCollection);
+        let mut request = request(&Method::GET, "/ngsi-ld/v1/entities?type=Vehicle&offset=1&limit=2", Restricted::Scopes);
+        request.headers_mut().insert(ACCEPT, HeaderValue::from_static(accept));
+
+        let response = run(&broker, request).await;
+
+        assert_eq!(response.status(), status, "{accept}");
+        if status == StatusCode::OK {
+            let document = body(response).await;
+            let features = document.as_object().unwrap().get_unique("features").unwrap().unwrap();
+            assert_eq!(features.as_array().unwrap().len(), 2);
+        }
+    }
 }
 
 #[tokio::test]

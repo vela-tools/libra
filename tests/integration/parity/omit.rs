@@ -6,12 +6,20 @@
 
 use crate::{
     group,
-    parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, seed_standard_vehicle},
+    parity::harness::{assert_same_except, attribute_policy, direct_get, proxied_get, proxied_get_raw, seed_standard_vehicle},
 };
 use libra_test_harness::{broker::unique_id, identity::token, proxy::Proxy, proxy_settings::ProxySettings, stack::BrokerKind};
-use reqwest::StatusCode;
+use reqwest::{
+    Method,
+    StatusCode,
+    blocking::{Client, RequestBuilder},
+};
+use serde_json::{Value, json};
 
 const TENANT: &str = "fleet";
+
+/// What Stellio does with a `GeoJSON` answer. Libra reads it by its shape, and passes the label on.
+const MISLABELLED_GEOJSON: &str = "labels a GeoJSON answer `application/json`";
 
 #[test]
 fn an_omit_removes_exactly_the_named_attribute_normalized() {
@@ -98,9 +106,7 @@ fn an_omit_in_geojson_removes_the_property_and_the_geometry() {
     assert_eq!(proxied_status, StatusCode::OK);
 
     if stack.kind == BrokerKind::Stellio {
-        // Libra reads an answer by its media type. Stellio's GeoJSON says it is plain JSON, so Libra
-        // reads the feature as an entity and the omitted attribute passes: this test fails there.
-        stack.deviates("labels a GeoJSON answer `application/json`");
+        stack.worked_around(MISLABELLED_GEOJSON);
     }
     assert!(
         direct.get("properties").and_then(|p| p.get("location")).is_some(),
@@ -116,6 +122,128 @@ fn an_omit_in_geojson_removes_the_property_and_the_geometry() {
         "proxied GeoJSON feature must have top-level geometry stripped"
     );
 
+    assert_same_except(&direct, &proxied, &["location"]);
+}
+
+/// The body of a `POST /entityOperations/query` for `id` that accepts `accept`, sent to `request`.
+fn batch_query(request: RequestBuilder, id: &str, accept: &str) -> (StatusCode, Value) {
+    let response = request
+        .header("NGSILD-Tenant", TENANT)
+        .header("Accept", accept)
+        .header("Content-Type", "application/json")
+        .body(json!({ "type": "Query", "entities": [{ "id": id, "type": "Vehicle" }] }).to_string())
+        .send()
+        .expect("the query should be answered");
+
+    (response.status(), response.json().expect("the answer should be JSON"))
+}
+
+#[test]
+fn an_omit_in_geojson_reaches_every_feature_of_a_query() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let id = unique_id("Vehicle");
+    seed_standard_vehicle(&stack, Some(TENANT), &id);
+
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &attribute_policy(TENANT, "omit", &["location"])));
+    let bearer = token("writer");
+
+    if stack.kind == BrokerKind::Stellio {
+        stack.worked_around(MISLABELLED_GEOJSON);
+    }
+
+    for options in ["", "&options=keyValues", "&options=concise", "&options=sysAttrs"] {
+        let path = format!("/ngsi-ld/v1/entities?type=Vehicle&id={id}{options}");
+        let headers = [("Accept", "application/geo+json")];
+        let (direct_status, direct) = direct_get(&stack, Some(TENANT), &path, &headers);
+        let (proxied_status, proxied) = proxied_get(&proxy, Some(TENANT), Some(&bearer), &path, &headers);
+
+        assert_eq!((direct_status, proxied_status), (StatusCode::OK, StatusCode::OK), "{path}: {proxied}");
+        assert!(direct.to_string().contains("13.4"), "the broker should answer with the location: {direct}");
+        assert!(!proxied.to_string().contains("13.4"), "{path}: {proxied}");
+        assert_same_except(&direct, &proxied, &["location"]);
+    }
+
+    let query = "/ngsi-ld/v1/entityOperations/query";
+    let (_, direct) = batch_query(Client::new().post(stack.broker_endpoint(query)), &id, "application/geo+json");
+    let (status, proxied) = batch_query(proxy.request(Method::POST, query).bearer_auth(&bearer), &id, "application/geo+json");
+
+    assert_eq!(status, StatusCode::OK, "{proxied}");
+    assert!(direct.to_string().contains("13.4") && !proxied.to_string().contains("13.4"), "{proxied}");
+    assert_same_except(&direct, &proxied, &["location"]);
+}
+
+#[test]
+fn an_omitted_attribute_never_shows_however_an_accept_ranks_geojson() {
+    let stack = require_stack!(group::ATTRIBUTE_RESTRICTION);
+    let id = unique_id("Vehicle");
+    seed_standard_vehicle(&stack, Some(TENANT), &id);
+
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &attribute_policy(TENANT, "omit", &["location"])));
+    let bearer = token("writer");
+
+    // Brokers rank these differently, so what comes back is plain JSON on some and GeoJSON on
+    // others. Whichever it is, it is filtered, or refused where Libra cannot tell.
+    for accept in [
+        "application/geo+json;q=0",
+        "application/geo+json, application/json",
+        "application/json, application/geo+json",
+        "application/geo+json;q=0.1, application/json",
+        "application/geo+json, application/json;q=0.5",
+        "*/*, application/geo+json",
+        "application/json;q=0, */*",
+        "application/geo+json;profile=x",
+        "application/*+json",
+    ] {
+        for options in ["", "?options=keyValues,concise", "?options=someExtension"] {
+            let path = format!("/ngsi-ld/v1/entities/{id}{options}");
+            let (status, _, body) = proxied_get_raw(&proxy, Some(TENANT), Some(&bearer), &path, &[("Accept", accept)]);
+            let body = String::from_utf8_lossy(&body);
+
+            assert!(!body.contains("13.4"), "{accept} on {path}: {status} {body}");
+        }
+    }
+
+    // A tie is the broker's to break, and a plain answer to one is served.
+    let (status, direct) = direct_get(
+        &stack,
+        Some(TENANT),
+        &format!("/ngsi-ld/v1/entities/{id}"),
+        &[("Accept", "application/json, application/geo+json")],
+    );
+    let (proxied_status, proxied) = proxied_get(
+        &proxy,
+        Some(TENANT),
+        Some(&bearer),
+        &format!("/ngsi-ld/v1/entities/{id}"),
+        &[("Accept", "application/json, application/geo+json")],
+    );
+    assert_eq!((status, proxied_status), (StatusCode::OK, StatusCode::OK), "{proxied}");
+    assert_same_except(&direct, &proxied, &["location"]);
+}
+
+#[test]
+fn a_geojson_query_under_a_type_restriction_is_paged_and_judged_by_its_features() {
+    let stack = require_stack!(group::ENTITY_TYPE_RESTRICTION);
+    let id = unique_id("Vehicle");
+    seed_standard_vehicle(&stack, Some(TENANT), &id);
+
+    let policy = format!(
+        "{}\n[policy.access.entity-type]\nallowed = [\"Vehicle\"]\n",
+        attribute_policy(TENANT, "omit", &["location"])
+    );
+    let proxy = Proxy::start(&ProxySettings::new(&stack, &policy));
+    let path = format!("/ngsi-ld/v1/entities?type=Vehicle&id={id}");
+    let headers = [("Accept", "application/geo+json")];
+
+    if stack.kind == BrokerKind::Stellio {
+        stack.worked_around(MISLABELLED_GEOJSON);
+    }
+
+    let (_, direct) = direct_get(&stack, Some(TENANT), &path, &headers);
+    let (status, proxied) = proxied_get(&proxy, Some(TENANT), Some(&token("writer")), &path, &headers);
+
+    assert_eq!(status, StatusCode::OK, "{proxied}");
+    assert_eq!(proxied["features"].as_array().map(Vec::len), Some(1), "{proxied}");
     assert_same_except(&direct, &proxied, &["location"]);
 }
 

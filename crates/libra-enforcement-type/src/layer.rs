@@ -55,6 +55,7 @@ use libra_ngsi_ld_query::{entity_member::EntityMember, parameter_name::Parameter
 use libra_ngsi_ld_query_layer::parsed::parameters;
 use libra_policy_engine::decision::Decision;
 use libra_policy_model::entity_type::CompiledTypeRestriction;
+use libra_response_json::media_type::geojson_answer;
 use std::{
     convert::Infallible,
     future::Future,
@@ -226,9 +227,10 @@ where
         // Every entity of the answer is judged on the way back, and a compressed body cannot be
         // judged, so the broker is asked for an identity encoding.
         request.headers_mut().remove(ACCEPT_ENCODING);
+        let asked = geojson_answer(request.headers());
         let response = forward(inner, request).await;
 
-        return response::filter_query_response(response, restriction, context, join, max_body_bytes).await;
+        return response::filter_query_response(response, asked, restriction, context, join, max_body_bytes).await;
     }
 
     let Some(mode) = join else {
@@ -238,9 +240,10 @@ where
     // The linked entities of a join answer are of whatever type their Relationships point at, and
     // are judged on the way back, in an identity encoding for the same reason.
     request.headers_mut().remove(ACCEPT_ENCODING);
+    let asked = geojson_answer(request.headers());
     let response = forward(inner, request).await;
 
-    response::filter_join_response(response, restriction, context, mode, max_body_bytes).await
+    response::filter_join_response(response, asked, restriction, context, mode, max_body_bytes).await
 }
 
 /// Refuses a forbidden single type, then narrows the metadata-index response to the allowed types.

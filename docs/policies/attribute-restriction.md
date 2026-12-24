@@ -58,6 +58,14 @@ A narrowed body is re-serialised and forwarded with a `Content-Length` that matc
 
 Under `application/geo+json`, an entity is a GeoJSON Feature. The geoproperty appears twice: inside `properties`, and projected to a top-level `geometry`. Removing it from one place and not the other would hide the name and publish the value. Both go, and the `geometry` is kept only when `location` is allowed.
 
+A broker may label a GeoJSON answer as plain JSON, as Stellio does. So under any restriction that filters an answer, Libra weighs the label against what the request's `Accept` header asked for:
+
+- When the header prefers `application/geo+json` to both `application/json` and `application/ld+json`, an answer with another label is read as GeoJSON if it holds exactly what NGSI-LD gives a Feature or a FeatureCollection. Any other answer is refused with `502`.
+- When the header names `application/geo+json` without preferring it, as in `application/geo+json, application/json`, the broker may answer in either form. A plain answer is filtered as one. An answer that could be GeoJSON under another label is refused with `502`.
+- When the header does not ask for GeoJSON, the label decides.
+
+The answer keeps the label the broker gave it. To read GeoJSON through a broker that mislabels it, send `Accept: application/geo+json` alone.
+
 The same holds for a linked entity in a join answer. Its attributes are filtered as any entity's are. See [linked entity retrieval](linked-entity-retrieval.md) for what a join does under a restriction.
 
 ## A subscription is narrowed, and notified in the simplified representation

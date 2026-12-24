@@ -1,6 +1,7 @@
 //! Query answers judged entity by entity, as reads by identifier are.
 
 use crate::layer::tests::*;
+use axum::http::{HeaderValue, header::ACCEPT};
 use libra_response_json::withheld::WithheldResults;
 use pretty_assertions::assert_eq;
 
@@ -105,6 +106,27 @@ async fn a_geo_json_feature_collection_is_judged_per_feature() {
 
     assert_eq!(
         answer_of(response).await,
+        json!({ "type": "FeatureCollection", "features": [{ "id": "urn:2", "type": "Feature", "properties": { "type": "Vehicle" }, "geometry": null }] })
+    );
+}
+
+/// The answer to `uri` accepting `GeoJSON`, from a broker that labels its `GeoJSON` as plain JSON.
+async fn mislabelled(uri: &str, answer: &Value) -> Response {
+    let mut request = request(Method::GET, uri, Some(decision(restriction(&["Vehicle"], MemberOnWrite::Optional))), "");
+    request.headers_mut().insert(ACCEPT, HeaderValue::from_static("application/geo+json"));
+
+    run_with("http://127.0.0.1:1", request, index_upstream("application/json", answer.to_string())).await
+}
+
+#[tokio::test]
+async fn a_feature_collection_labelled_as_plain_json_is_judged_per_feature() {
+    let answer = json!({ "type": "FeatureCollection", "features": [
+        { "id": "urn:1", "type": "Feature", "properties": { "type": "Building" }, "geometry": null },
+        { "id": "urn:2", "type": "Feature", "properties": { "type": "Vehicle" }, "geometry": null }
+    ] });
+
+    assert_eq!(
+        answer_of(mislabelled("/ngsi-ld/v1/entities?type=Vehicle", &answer).await).await,
         json!({ "type": "FeatureCollection", "features": [{ "id": "urn:2", "type": "Feature", "properties": { "type": "Vehicle" }, "geometry": null }] })
     );
 }

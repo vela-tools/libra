@@ -43,7 +43,7 @@ use libra_ngsi_ld_query::{
 };
 use libra_ngsi_ld_query_layer::parsed::replace_query;
 use libra_ngsi_ld_representation::{
-    accept::MediaType,
+    accept::{GeoJsonAnswer, MediaType},
     representation::{Representation, SystemAttributes},
 };
 use libra_ngsi_ld_representation_layer::RequestRepresentation;
@@ -173,10 +173,12 @@ fn refuse_body_filters(parts: &Parts) -> Result<(), TimeError> {
 ///
 /// Returns [`TimeError::Unfilterable`] when the body cannot be read, is `GeoJSON`, nests too deeply,
 /// or is a join answer whose linked entities cannot be walked.
-pub async fn filter_response(response: Response, plan: ValuesInWindow, max_body_bytes: usize) -> Result<Response, TimeError> {
-    rewrite(response, max_body_bytes, |document, media_type| filter_document(document, media_type, plan))
-        .await
-        .map_err(TimeError::from)
+pub async fn filter_response(response: Response, asked: GeoJsonAnswer, plan: ValuesInWindow, max_body_bytes: usize) -> Result<Response, TimeError> {
+    rewrite(response, asked, max_body_bytes, |document, media_type| {
+        filter_document(document, media_type, plan)
+    })
+    .await
+    .map_err(TimeError::from)
 }
 
 /// The `options` value that also asks for the system attributes, keeping every option the caller
