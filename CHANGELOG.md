@@ -1,5 +1,56 @@
 # Changelog
 
+## [1.0.0-beta.4](https://github.com/vela-tools/libra/compare/v1.0.0-beta.3...v1.0.0-beta.4) 🌿 - 2026-12-24
+
+> [!WARNING]
+> This is a pre-release for testing. Anything it adds or changes can still be revised before the stable release.
+
+### Highlights
+
+**This release closes three ways around a restriction, so upgrade if your policies restrict attributes or scopes.** A caller with a valid credential could read attributes you hide from them, and in one case change or delete them too. Whether you're affected depends on your broker and on the JSON-LD contexts your clients and entities use. Two of the fixes refuse requests that used to go through, so check the breaking changes against what your clients send.
+
+**The leaks behind our Stellio warning are closed.** In beta.3 we told you not to rely on an attribute restriction in front of Stellio 2.40.0. A hidden attribute could still get out in a GeoJSON answer, in a notification, or on some entities because it was called `title` or `description`. This release fixes all of that, and the full integration suite now passes on Stellio as well as on Scorpio 6.0.1, Orion-LD 1.14.0 and Andromeda 1.1.1. You'll find the results in the attached `libra-broker-support-v1.0.0-beta.4.pdf`. See [Compatibility](https://github.com/vela-tools/libra/blob/v1.0.0-beta.4/docs/deployment.md#compatibility).
+
+### Security
+
+This release fixes three vulnerabilities. They affect 1.0.0-beta.1 to 1.0.0-beta.3, and each one needs a valid credential.
+
+**An attribute stored under another core context release's IRI gets past an `omit` ([GHSA-3g7v-f7v2-9489](https://github.com/vela-tools/libra/security/advisories/GHSA-3g7v-f7v2-9489)). High.** Some names have a different IRI in different releases of the NGSI-LD core context. `name`, `title` and `description` are among them, and the Smart Data Models context still uses the oldest IRIs. Libra knew only one IRI for each name. So if you hid `title` and your broker held it under another one, a caller could read it and filter on it, and with write access they could set it to any value or delete it. 1.0.0-beta.1 and 1.0.0-beta.2 have this problem in front of all four tested brokers, for any entity written without a context. 1.0.0-beta.3 has it in front of Stellio and Orion-LD, and in front of Scorpio and Andromeda if your policy doesn't declare the context your entities are written with. An `omit` now hides a name under every IRI a release gives it, and you don't have to change your policies. A `pick` was never affected. See [The attribute restriction](https://github.com/vela-tools/libra/blob/v1.0.0-beta.4/docs/policies/attribute-restriction.md#an-omitted-name-is-hidden-under-every-iri-it-has).
+
+**Notifications deliver a restricted attribute under another name ([GHSA-r3cc-gqrq-3w82](https://github.com/vela-tools/libra/security/advisories/GHSA-r3cc-gqrq-3w82)). Moderate.** Notifications go straight from the broker to the subscriber, so Libra can't filter them. It writes the attributes you hide into the subscription's `notification.omit`, and the broker leaves them out. Stellio does that by comparing the list as text with the names in the notification, and Libra often wrote a name that never appears there. If you hid `brand`, for example, a caller who could create subscriptions still got its value every time. `location` and `description` leaked too when the entity or the subscription used the Smart Data Models context. In front of Stellio and Scorpio, a caller could also give the subscription a `jsonldContext` of their own, which got past a `pick` as well as an `omit`. Libra now writes every name the attribute can have, and it refuses a `jsonldContext` under an attribute restriction. Andromeda 1.1.1 and Orion-LD 1.14.0 aren't affected. See [A subscription is narrowed](https://github.com/vela-tools/libra/blob/v1.0.0-beta.4/docs/policies/attribute-restriction.md#a-subscription-is-narrowed-and-notified-in-the-simplified-representation).
+
+**A GeoJSON answer labelled as plain JSON discloses what a restriction hides ([GHSA-66mw-85rm-hqmp](https://github.com/vela-tools/libra/security/advisories/GHSA-66mw-85rm-hqmp)). Moderate.** Stellio labels its GeoJSON answers `application/json`, and Libra believed the label. It looked for hidden attributes where a plain entity keeps them, found none and passed the answer on. A caller under an `omit` could read every hidden attribute in full. They got a hidden `location` twice, because GeoJSON repeats it as the Feature's geometry. Under a scope restriction, reading one entity as GeoJSON also named its scopes outside the allowed ones. Libra now looks at what the request asked for and at the answer itself, as well as at the label. Scorpio, Orion-LD and Andromeda label GeoJSON correctly, so they were never affected. See [Every representation is filtered](https://github.com/vela-tools/libra/blob/v1.0.0-beta.4/docs/policies/attribute-restriction.md#every-representation-is-filtered).
+
+**Upgrading doesn't undo what was created before it.** The subscriptions on your broker keep the projection they were created with, so they can still deliver a hidden attribute. Delete the ones that callers under an attribute restriction created before you upgraded. Their owners can create them again through Libra. If callers under an `omit` can write entities, check the values of hidden attributes such as `name`, `title` and `description` too, because someone may have changed them.
+
+### Breaking changes
+
+- **Under an attribute restriction, a subscription can't name a `jsonldContext`.** It gets `403`. The broker fetches that context itself, so Libra never sees it, and it could give a hidden attribute any name. Send the context with the request instead, and the broker uses that one for the notifications.
+- **Under an `omit`, a subscription has to come with a context that has a short name for every hidden attribute.** Without one, it gets `400`. Attributes in the core context or the default vocabulary already have a short name, unless the subscriber's context gives that name another meaning. If your policy hides an attribute of a data model, its subscribers need to send that data model's context. A context with more than 64 names for one hidden attribute gets `400` too. See [The attribute restriction](https://github.com/vela-tools/libra/blob/v1.0.0-beta.4/docs/policies/attribute-restriction.md#a-subscription-is-narrowed-and-notified-in-the-simplified-representation).
+- **In front of a broker that mislabels GeoJSON, a restricted caller can get `502` for a mixed `Accept` header.** Asked for `application/geo+json, application/json`, Stellio answers in GeoJSON and labels it plain JSON, so Libra can't be sure which of the two it got. To get GeoJSON, send `Accept: application/geo+json` alone.
+- **An `omit` of one IRI hides the attribute's other core IRIs as well.** A policy that names `https://uri.etsi.org/ngsi-ld/title`, to hide the title only on entities written under release 1.0 of the core context, now hides it on every entity. If you listed several IRIs as a workaround, you can leave them in.
+
+### Changes
+
+#### 🔒 Security
+
+- omit by every core context IRI
+- omit by every name in notifications
+- read mislabelled GeoJSON as GeoJSON
+
+<details>
+<summary>Internal changes (2)</summary>
+
+#### 📚 Documentation
+
+- name the beta.4 image
+
+#### 🧹 Chores
+
+- update dependencies
+
+</details>
+
 ## [1.0.0-beta.3](https://github.com/vela-tools/libra/compare/v1.0.0-beta.2...v1.0.0-beta.3) 🌿 - 2026-12-22
 
 > [!WARNING]
@@ -95,52 +146,7 @@ This release fixes eleven vulnerabilities and hardens Libra against a twelfth pr
 - forward an HTTP/2 request as HTTP/1.1
 - read the core context as NGSI-LD v1.9.1
 
-<details>
-<summary>Internal changes (21)</summary>
-
-#### 📚 Documentation
-
-- update docs and vex
-- name the beta.3 image
-- update
-- label the fail-closed guarantees
-
-#### 📦 Dependencies
-
-- update stellio
-- update base images
-
-#### 🏗️ Build
-
-- update the fuzz lockfile
-
-#### 👷 CI
-
-- attest the files attached to releases
-- attach broker support report to releases
-- update actions
-
-#### 🧪 Tests
-
-- warm Scorpio's tenant creation
-- write the tenant a read test relies on
-- record inline-context refusal
-- record Orion-LD context-channel deviation
-- add broker version to matrix
-- run the suite against multiple brokers
-
-#### 🎨 Style
-
-- format code
-- format
-
-#### 🧹 Chores
-
-- update dependencies
-- point the chrono VEX ruling at 0.4.46
-- update dependencies
-
-</details>
+This list leaves out 21 internal changes. The [commit history](https://github.com/vela-tools/libra/compare/v1.0.0-beta.2...v1.0.0-beta.3) has them.
 
 ## [1.0.0-beta.2](https://github.com/vela-tools/libra/compare/v1.0.0-beta.1...v1.0.0-beta.2) 🌿 - 2026-12-03
 
